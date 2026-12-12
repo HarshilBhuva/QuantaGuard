@@ -10,7 +10,6 @@ from quantaguard.models import Finding, FindingFormatError, load_findings
 from quantaguard.patchgen import PatchGenerationError, PatchGenerator
 from quantaguard.report import MarkdownReport
 
-
 ROOT = Path(__file__).resolve().parents[2]
 MAPPING = ROOT / "mappings" / "primitive_map.yaml"
 
