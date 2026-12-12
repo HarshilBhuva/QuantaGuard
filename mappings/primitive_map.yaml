@@ -1,4 +1,5 @@
 RSA:
+  category: KEM
   operation: key_transport
   replacement: ML-KEM-768
   notes: "Use a key-encapsulation mechanism for RSA key transport/encryption. This mapping does not apply to RSA signatures."
@@ -11,6 +12,7 @@ RSA:
     - "Test failure handling for invalid ciphertexts and decapsulation errors."
 
 RSA-SIGN:
+  category: SIG
   operation: signature
   replacement: ML-DSA-65
   notes: "Use a post-quantum signature scheme for RSA signature operations."
@@ -23,6 +25,7 @@ RSA-SIGN:
     - "Check message-size limits and fragmentation for signed protocol messages."
 
 ECDH:
+  category: KEM
   operation: key_agreement
   replacement: "Hybrid X25519 + ML-KEM-768"
   notes: "Prefer a standardized hybrid key exchange during migration; do not concatenate shared secrets ad hoc."
@@ -35,6 +38,7 @@ ECDH:
     - "Test classical-only fallback policy and ensure it is explicit and observable."
 
 ECDSA:
+  category: SIG
   operation: signature
   replacement: ML-DSA-65
   notes: "Replace ECDSA signing and verification with a post-quantum signature scheme."
