@@ -48,7 +48,7 @@ jobs:
           TARGET="${RUNNER_TEMP}/openssl"
           git clone --filter=blob:none --no-checkout https://github.com/openssl/openssl.git "$TARGET"
           git -C "$TARGET" sparse-checkout init --cone
-          git -C "$TARGET" sparse-checkout set apps crypto demos include providers ssl test
+          git -C "$TARGET" sparse-checkout set demos test
           git -C "$TARGET" fetch --depth 1 origin "${OPENSSL_COMMIT}"
           git -C "$TARGET" checkout --detach FETCH_HEAD
           git -C "$TARGET" rev-parse HEAD
