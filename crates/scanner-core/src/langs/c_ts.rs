@@ -102,6 +102,20 @@ fn scan_file_with_project_summaries(
     let mut function_summaries = project_summaries.clone();
     // Translation-unit-local definitions take precedence over project summaries.
     function_summaries.extend(collect_function_summaries(tree.root_node(), source));
+    let mut functions = HashMap::new();
+    collect_function_infos(
+        tree.root_node(),
+        file,
+        source,
+        &function_summaries,
+        &mut functions,
+    );
+    propagate_function_contexts(&mut functions, &function_summaries);
+    let function_contexts = functions
+        .into_iter()
+        .map(|(name, info)| (name, info.context))
+        .collect::<HashMap<_, _>>();
+
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
     visit_node(
@@ -110,6 +124,7 @@ fn scan_file_with_project_summaries(
         source,
         &context,
         &function_summaries,
+        &function_contexts,
         &mut findings,
         &mut seen,
     );
@@ -123,29 +138,17 @@ fn visit_node(
     source: &str,
     context: &CContext,
     function_summaries: &HashMap<String, KeyFamily>,
+    function_contexts: &HashMap<String, CContext>,
     findings: &mut Vec<Finding>,
     seen: &mut HashSet<(usize, String)>,
 ) {
-    let mut local_context = if node.kind() == "function_definition" {
-        CContext::from_source(file, node_text(node, source))
+    let local_context = if node.kind() == "function_definition" {
+        function_name(node, source)
+            .and_then(|name| function_contexts.get(&name).cloned())
+            .unwrap_or_else(|| CContext::from_source(file, node_text(node, source)))
     } else {
         context.clone()
     };
-
-    if node.kind() == "function_definition" {
-        let rsa_context = local_context.rsa;
-        let ecdh_context = local_context.ecdh;
-        let ecdsa_context = local_context.ecdsa;
-        collect_evp_contexts(
-            node,
-            source,
-            &mut local_context.evp_contexts,
-            rsa_context,
-            ecdh_context,
-            ecdsa_context,
-            function_summaries,
-        );
-    }
 
     if node.kind() == "call_expression" {
         if let Some(function) = node.child_by_field_name("function") {
@@ -189,6 +192,7 @@ fn visit_node(
                 source,
                 &local_context,
                 function_summaries,
+                function_contexts,
                 findings,
                 seen,
             );
