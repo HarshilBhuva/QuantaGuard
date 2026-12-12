@@ -1383,9 +1383,7 @@ void caller(int condition) {
                 .count(),
             1
         );
-        assert!(!findings
-            .iter()
-            .any(|finding| finding.primitive == "RSA"));
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
