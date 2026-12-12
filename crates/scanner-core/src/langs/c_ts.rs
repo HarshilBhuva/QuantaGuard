@@ -529,7 +529,11 @@ fn collect_parameter_operations_recursive(
 
         for index in 0..node.child_count() {
             if let Some(child) = node.child(index) {
-                if body.map_or(true, |body| body.id() != child.id()) {
+                let is_not_body = match body {
+                    Some(body) => body.id() != child.id(),
+                    None => true,
+                };
+                if is_not_body {
                     let mut condition_aliases = base_aliases.clone();
                     let mut condition_contexts = base_context_variables.clone();
                     collect_parameter_operations_recursive(
