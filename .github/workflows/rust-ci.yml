@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - 'ci/**'
+      - 'feat/**'
   pull_request:
     branches:
       - main
