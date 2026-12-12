@@ -240,15 +240,7 @@ fn visit_node(
                 &first_argument,
                 &local_context,
             ) {
-                push_finding(
-                    file,
-                    node,
-                    call_text,
-                    primitive,
-                    confidence,
-                    findings,
-                    seen,
-                );
+                push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
 
             if let Some(uses) = parameter_summaries.get(&function_name) {
@@ -359,10 +351,7 @@ fn classify_parameter_operation(
     }
 }
 
-fn collect_parameter_summaries(
-    root: Node<'_>,
-    source: &str,
-) -> HashMap<String, Vec<ParameterUse>> {
+fn collect_parameter_summaries(root: Node<'_>, source: &str) -> HashMap<String, Vec<ParameterUse>> {
     let mut summaries = HashMap::new();
     collect_parameter_summaries_recursive(root, source, &mut summaries);
     summaries
@@ -381,7 +370,9 @@ fn collect_parameter_summaries_recursive(
             if let Some(function_declarator) = find_node_kind(declarator, "function_declarator") {
                 if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
                     if let Some(name) = find_identifier(name_node, source) {
-                        if let Some(parameters) = find_node_kind(function_declarator, "parameter_list") {
+                        if let Some(parameters) =
+                            find_node_kind(function_declarator, "parameter_list")
+                        {
                             let mut uses = Vec::new();
                             let mut parameter_index = 0;
                             for index in 0..parameters.named_child_count() {
