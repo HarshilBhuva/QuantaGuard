@@ -23,7 +23,7 @@ class Finding:
     detector: str
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> "Finding":
+    def from_dict(cls, payload: dict[str, Any]) -> Finding:
         required = ("file", "line", "language", "primitive", "snippet", "confidence", "detector")
         missing = [key for key in required if key not in payload]
         if missing:
