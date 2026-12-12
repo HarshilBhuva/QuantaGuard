@@ -433,6 +433,89 @@ fn collect_parameter_operations(
     parameter_index: usize,
     uses: &mut Vec<ParameterUse>,
 ) {
+    let mut aliases = HashSet::from([parameter_name.to_string()]);
+    let mut context_variables = aliases.clone();
+    collect_parameter_operations_recursive(
+        node,
+        source,
+        parameter_index,
+        &mut aliases,
+        &mut context_variables,
+        uses,
+    );
+}
+
+fn collect_parameter_operations_recursive(
+    node: Node<'_>,
+    source: &str,
+    parameter_index: usize,
+    aliases: &mut HashSet<String>,
+    context_variables: &mut HashSet<String>,
+    uses: &mut Vec<ParameterUse>,
+) {
+    if node.kind() == "declaration"
+        && node_text(node, source)
+            .to_ascii_lowercase()
+            .contains("evp_pkey_ctx")
+    {
+        for index in 0..node.named_child_count() {
+            if let Some(child) = node.named_child(index) {
+                if child.kind().contains("declarator") {
+                    if let Some(variable) = find_identifier(child, source) {
+                        context_variables.insert(variable);
+                    }
+                }
+            }
+        }
+    }
+
+    if node.kind() == "init_declarator" {
+        if let (Some(declarator), Some(value)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("value"),
+        ) {
+            if let Some(variable) = find_identifier(declarator, source) {
+                let declaration = node
+                    .parent()
+                    .map(|parent| node_text(parent, source))
+                    .unwrap_or_else(|| node_text(node, source))
+                    .to_ascii_lowercase();
+                if declaration.contains("evp_pkey_ctx") {
+                    context_variables.insert(variable.clone());
+                    let aliases_parameter = value.kind() == "identifier"
+                        && aliases.contains(&node_text(value, source).trim().to_ascii_lowercase());
+                    if aliases_parameter {
+                        aliases.insert(variable);
+                    } else {
+                        aliases.remove(&variable);
+                    }
+                }
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    if context_variables.contains(&variable) {
+                        let aliases_parameter = right.kind() == "identifier"
+                            && aliases
+                                .contains(&node_text(right, source).trim().to_ascii_lowercase());
+                        if aliases_parameter {
+                            aliases.insert(variable);
+                        } else {
+                            aliases.remove(&variable);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if node.kind() == "call_expression" {
         if let (Some(function), Some(arguments)) = (
             node.child_by_field_name("function"),
@@ -443,7 +526,7 @@ fn collect_parameter_operations(
                 .named_child(0)
                 .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
                 .unwrap_or_default();
-            if first_argument == parameter_name {
+            if aliases.contains(&first_argument) {
                 if let Some(operation) = parameter_operation_for_call(&function_name) {
                     let use_summary = ParameterUse {
                         parameter_index,
@@ -459,7 +542,14 @@ fn collect_parameter_operations(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            collect_parameter_operations(child, source, parameter_name, parameter_index, uses);
+            collect_parameter_operations_recursive(
+                child,
+                source,
+                parameter_index,
+                aliases,
+                context_variables,
+                uses,
+            );
         }
     }
 }
@@ -926,6 +1016,32 @@ void caller(void) {
         assert!(findings
             .iter()
             .any(|finding| finding.snippet.contains("encrypt_with_context")));
+    }
+
+    #[test]
+    fn resolves_context_family_through_local_parameter_aliases() {
+        let source = r#"
+void encrypt_with_context(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_CTX *alias = ctx;
+    EVP_PKEY_CTX *assigned;
+    assigned = alias;
+    EVP_PKEY_encrypt_init(assigned);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    encrypt_with_context(ctx);
+}
+"#;
+
+        let findings = scan_file("parameter_alias.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
     }
 
     #[test]
