@@ -17,7 +17,7 @@ and preparing reviewable migration guidance.
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
 | Python source detector | Implemented | Tree-sitter AST detection with import-aware, function-scoped context for RSA, ECDH/X25519, and ECDSA APIs |
-| C source detector | Implemented | Tree-sitter AST detection for OpenSSL RSA, ECDH, and ECDSA APIs |
+| C source detector | Implemented | Tree-sitter AST detection with local EVP_PKEY_CTX family tracking for RSA, ECDH, and ECDSA |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
@@ -103,7 +103,7 @@ The Phase 7 workflow scans the `demos/` and `test/` trees from this pinned upstr
 |---|---|
 | openssl/openssl | `170c90a991587f28dbe518709c9bd57876647099` |
 
-The validated run produced **128 findings**: 65 RSA key/key-transport, 14 RSA-signature, 28 ECDH, and 21 ECDSA findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; EVP classifications use function-level key-family context and still require human review.
+The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-signature, 23 ECDH, and 13 ECDSA findings. The scanner tracks local `EVP_PKEY_CTX` variables and simple aliases, distinguishes EC from finite-field DH, and no longer reports context construction alone as a cryptographic operation. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; findings still require human review.
 
 ## Roadmap
 
@@ -116,4 +116,5 @@ The validated run produced **128 findings**: 65 RSA key/key-transport, 14 RSA-si
 7. **Complete:** Tree-sitter C detection for OpenSSL RSA, ECDH, and ECDSA APIs, validated against pinned OpenSSL demos and tests.
 8. **Complete:** explicit RSA key-transport versus RSA-signature classification, with mapper decisions based on detector primitives rather than snippet text.
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
-10. **Next:** interprocedural alias/type-flow analysis and protocol-context-aware migration recommendations.
+10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
+11. **Next:** interprocedural alias/type-flow analysis and protocol-context-aware migration recommendations.
