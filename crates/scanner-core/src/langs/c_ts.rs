@@ -356,8 +356,7 @@ fn visit_node(
 
     if node.kind() == "call_expression" {
         if let Some(function) = node.child_by_field_name("function") {
-            let original_function_name =
-                compact(node_text(function, source)).to_ascii_lowercase();
+            let original_function_name = compact(node_text(function, source)).to_ascii_lowercase();
             let function_name = if function.kind() == "identifier" {
                 function_pointer_target_at(
                     &local_context.function_pointers,
@@ -977,7 +976,12 @@ fn collect_function_pointers(
                     if bindings.contains_key(&variable) {
                         let target =
                             function_pointer_value(right, source, bindings, node.start_byte());
-                        insert_function_pointer_binding(bindings, variable, node.end_byte(), target);
+                        insert_function_pointer_binding(
+                            bindings,
+                            variable,
+                            node.end_byte(),
+                            target,
+                        );
                     }
                 }
             }
@@ -1722,9 +1726,7 @@ void caller(void) {
 "#;
 
         let findings = scan_file("function_pointer_reassigned.c", source).unwrap();
-        assert!(!findings
-            .iter()
-            .any(|finding| finding.primitive == "RSA"));
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
