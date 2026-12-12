@@ -22,10 +22,17 @@ enum ParameterOperation {
     Derive,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ParameterUse {
-    parameter_index: usize,
-    operation: ParameterOperation,
+#[derive(Clone, PartialEq, Eq)]
+enum ParameterUse {
+    Operation {
+        parameter_index: usize,
+        operation: ParameterOperation,
+    },
+    Forward {
+        parameter_index: usize,
+        callee: String,
+        callee_parameter_index: usize,
+    },
 }
 
 struct FunctionSummaries {
@@ -356,34 +363,40 @@ fn visit_node(
                 push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
 
-            if let Some(uses) = function_summaries.parameter_uses.get(&function_name) {
-                if let Some(arguments) = node.child_by_field_name("arguments") {
-                    for parameter_use in uses {
-                        let family = arguments
-                            .named_child(parameter_use.parameter_index)
-                            .and_then(|argument| {
-                                context_family_for_argument(
-                                    argument,
-                                    source,
-                                    &local_context,
-                                    &function_summaries.return_families,
-                                    node.start_byte(),
-                                )
-                            });
-                        if let Some(primitive) =
-                            classify_parameter_operation(parameter_use.operation, family)
-                        {
-                            push_finding(
-                                file,
-                                node,
-                                call_text,
-                                primitive,
-                                Confidence::Medium,
-                                findings,
-                                seen,
-                            );
+            if let Some(arguments) = node.child_by_field_name("arguments") {
+                let mut argument_families = HashMap::new();
+                for index in 0..arguments.named_child_count() {
+                    if let Some(argument) = arguments.named_child(index) {
+                        if let Some(family) = context_family_for_argument(
+                            argument,
+                            source,
+                            &local_context,
+                            &function_summaries.return_families,
+                            node.start_byte(),
+                        ) {
+                            argument_families.insert(index, family);
                         }
                     }
+                }
+
+                let mut primitives = Vec::new();
+                resolve_parameter_uses(
+                    &function_name,
+                    &argument_families,
+                    &function_summaries.parameter_uses,
+                    &mut HashSet::new(),
+                    &mut primitives,
+                );
+                for primitive in primitives {
+                    push_finding(
+                        file,
+                        node,
+                        call_text,
+                        primitive,
+                        Confidence::Medium,
+                        findings,
+                        seen,
+                    );
                 }
             }
         }
@@ -444,6 +457,74 @@ fn context_family_for_argument(
         function_summaries,
     }
     .family_for_value(argument, byte_offset)
+}
+
+fn simple_identifier(value: &str) -> Option<String> {
+    let mut value = value.trim();
+    while value.starts_with('&') || value.starts_with('*') {
+        value = value[1..].trim_start();
+    }
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        Some(value.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn resolve_parameter_uses(
+    function: &str,
+    argument_families: &HashMap<usize, KeyFamily>,
+    summaries: &HashMap<String, Vec<ParameterUse>>,
+    visiting: &mut HashSet<String>,
+    primitives: &mut Vec<&'static str>,
+) {
+    let function = function.to_ascii_lowercase();
+    if !visiting.insert(function.clone()) {
+        return;
+    }
+
+    if let Some(uses) = summaries.get(&function) {
+        for parameter_use in uses {
+            match parameter_use {
+                ParameterUse::Operation {
+                    parameter_index,
+                    operation,
+                } => {
+                    if let Some(primitive) = classify_parameter_operation(
+                        *operation,
+                        argument_families.get(parameter_index).copied(),
+                    ) {
+                        if !primitives.contains(&primitive) {
+                            primitives.push(primitive);
+                        }
+                    }
+                }
+                ParameterUse::Forward {
+                    parameter_index,
+                    callee,
+                    callee_parameter_index,
+                } => {
+                    if let Some(family) = argument_families.get(parameter_index).copied() {
+                        let forwarded_families =
+                            HashMap::from([(*callee_parameter_index, family)]);
+                        resolve_parameter_uses(
+                            callee,
+                            &forwarded_families,
+                            summaries,
+                            visiting,
+                            primitives,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    visiting.remove(&function);
 }
 
 fn classify_parameter_operation(
@@ -779,18 +860,38 @@ fn collect_parameter_operations_recursive(
             node.child_by_field_name("arguments"),
         ) {
             let function_name = compact(node_text(function, source)).to_ascii_lowercase();
-            let first_argument = arguments
-                .named_child(0)
-                .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
-                .unwrap_or_default();
-            if aliases.contains(&first_argument) {
-                if let Some(operation) = parameter_operation_for_call(&function_name) {
-                    let use_summary = ParameterUse {
+            if let Some(operation) = parameter_operation_for_call(&function_name) {
+                let first_argument = arguments
+                    .named_child(0)
+                    .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                if simple_identifier(&first_argument)
+                    .is_some_and(|name| aliases.contains(&name))
+                {
+                    let use_summary = ParameterUse::Operation {
                         parameter_index,
                         operation,
                     };
                     if !uses.contains(&use_summary) {
                         uses.push(use_summary);
+                    }
+                }
+            } else {
+                for argument_index in 0..arguments.named_child_count() {
+                    if let Some(argument) = arguments.named_child(argument_index) {
+                        let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+                        if simple_identifier(&expression)
+                            .is_some_and(|name| aliases.contains(&name))
+                        {
+                            let use_summary = ParameterUse::Forward {
+                                parameter_index,
+                                callee: function_name.clone(),
+                                callee_parameter_index: argument_index,
+                            };
+                            if !uses.contains(&use_summary) {
+                                uses.push(use_summary);
+                            }
+                        }
                     }
                 }
             }
