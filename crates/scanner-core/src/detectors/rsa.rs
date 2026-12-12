@@ -59,10 +59,15 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
         let method = node.method.to_string();
         // Only flag if the receiver plausibly references an RSA key/object,
         // to avoid matching unrelated `.sign()`/`.verify()` calls.
-        if receiver_str.to_lowercase().contains("rsa") && RSA_METHOD_MARKERS.contains(&method.as_str())
+        if receiver_str.to_lowercase().contains("rsa")
+            && RSA_METHOD_MARKERS.contains(&method.as_str())
         {
             let line = node_line(&Expr::MethodCall(node.clone()));
-            self.push(line, format!("{receiver_str}.{method}(..)"), Confidence::Medium);
+            self.push(
+                line,
+                format!("{receiver_str}.{method}(..)"),
+                Confidence::Medium,
+            );
         }
         visit::visit_expr_method_call(self, node);
     }
