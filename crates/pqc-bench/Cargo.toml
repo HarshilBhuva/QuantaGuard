@@ -1,0 +1,13 @@
+[package]
+name = "pqc-bench"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "pqc-bench"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+# oqs = "0.9"          # enable once liboqs is installed on the build machine (see README)
+# criterion = "0.5"

@@ -1,0 +1,21 @@
+# Classical primitive -> NIST PQC replacement
+# category: KEM (key exchange) | SIG (signature)
+RSA:
+  category: KEM
+  replacement: ML-KEM-768
+  notes: "RSA used for key transport; replace with ML-KEM-768 encapsulation."
+
+RSA-SIGN:
+  category: SIG
+  replacement: ML-DSA-65
+  notes: "RSA used for signing (PKCS#1v1.5/PSS); replace with ML-DSA-65."
+
+ECDH:
+  category: KEM
+  replacement: X25519+ML-KEM-768 (hybrid)
+  notes: "Prefer hybrid over pure PQC during transition; matches Chrome/OpenSSH defaults."
+
+ECDSA:
+  category: SIG
+  replacement: ML-DSA-65
+  notes: "Drop-in for P-256 signing where hybrid signing isn't required."

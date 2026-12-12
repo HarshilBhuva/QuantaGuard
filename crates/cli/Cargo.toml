@@ -1,0 +1,13 @@
+[package]
+name = "quantaguard-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "quantaguard"
+path = "src/main.rs"
+
+[dependencies]
+scanner-core = { path = "../scanner-core" }
+anyhow.workspace = true
+clap = { version = "=4.5.17", features = ["derive"] }
