@@ -428,6 +428,7 @@ void evp_operations(void) {
         assert!(findings.iter().any(|finding| finding.primitive == "RSA"));
         assert!(findings.iter().any(|finding| finding.primitive == "RSA-SIGN"));
         assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
+        assert!(findings.iter().any(|finding| finding.primitive == "ECDSA"));
         assert!(!findings
             .iter()
             .any(|finding| finding.snippet.contains("dh_ctx")));
