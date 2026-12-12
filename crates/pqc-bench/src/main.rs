@@ -16,7 +16,7 @@ use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
 use rand::rngs::OsRng;
 use rsa::oaep::Oaep;
 use rsa::pss::{SigningKey as RsaPssSigningKey, VerifyingKey as RsaPssVerifyingKey};
-use rsa::signature::{RandomizedSigner, Verifier as RsaVerifier};
+use rsa::signature::{RandomizedSigner, SignatureEncoding};
 use rsa::traits::PublicKeyParts;
 use rsa::{RsaPrivateKey, RsaPublicKey};
 use serde::Serialize;
@@ -37,7 +37,7 @@ const RSA_BITS: usize = 2048;
 )]
 struct Args {
     /// Number of timed samples per operation.
-    #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(usize).range(1..))]
+    #[arg(long, default_value_t = 25)]
     iterations: usize,
 
     /// Number of untimed warm-up operations per benchmark.
@@ -117,7 +117,7 @@ impl BenchmarkSuite {
         artifact_sizes_bytes.insert("rsa_2048.oaep_ciphertext".into(), rsa_ciphertext.len());
         artifact_sizes_bytes.insert(
             "rsa_2048.pss_signature".into(),
-            rsa_signature.as_ref().len(),
+            rsa_signature.to_vec().len(),
         );
 
         results.push(self.measure("classical-kem", "RSA-2048", "keygen", || {
@@ -159,8 +159,8 @@ impl BenchmarkSuite {
         // P-256 ECDH and ECDSA.
         let alice_secret = P256SecretKey::random(&mut OsRng);
         let bob_secret = P256SecretKey::random(&mut OsRng);
-        let alice_public = P256PublicKey::from(&alice_secret);
-        let bob_public = P256PublicKey::from(&bob_secret);
+        let alice_public = alice_secret.public_key();
+        let bob_public = bob_secret.public_key();
         let ecdsa_signing = P256SigningKey::random(&mut OsRng);
         let ecdsa_verifying = P256VerifyingKey::from(&ecdsa_signing);
         let ecdsa_signature: P256Signature = ecdsa_signing.sign(MESSAGE);
@@ -177,7 +177,7 @@ impl BenchmarkSuite {
 
         results.push(self.measure("classical-kem", "P-256-ECDH", "keygen", || {
             let secret = P256SecretKey::random(&mut OsRng);
-            black_box(P256PublicKey::from(&secret));
+            black_box(secret.public_key());
             Ok(())
         })?);
         results.push(self.measure(
@@ -415,6 +415,9 @@ fn print_summary(report: &BenchmarkReport) {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.iterations == 0 {
+        return Err(anyhow!("--iterations must be at least 1"));
+    }
     let config = BenchmarkConfig {
         iterations: args.iterations,
         warmup: args.warmup,
