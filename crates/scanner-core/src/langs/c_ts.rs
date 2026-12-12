@@ -10,6 +10,12 @@ enum KeyFamily {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum HelperReturnSummary {
+    Family(KeyFamily),
+    Parameter(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ParameterOperation {
     Encrypt,
     Sign,
@@ -23,7 +29,7 @@ struct ParameterUse {
 }
 
 struct FunctionSummaries {
-    return_families: HashMap<String, KeyFamily>,
+    return_families: HashMap<String, HelperReturnSummary>,
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
 }
 
@@ -71,12 +77,12 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
 /// Scan a set of C translation units with summaries from uniquely classified
 /// helper definitions. Conflicting helper names are excluded rather than guessed.
 pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
-    let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
+    let mut project_summaries: HashMap<String, Option<HelperReturnSummary>> = HashMap::new();
 
     loop {
         let known_summaries = project_summaries
             .iter()
-            .filter_map(|(name, family)| family.map(|family| (name.clone(), family)))
+            .filter_map(|(name, summary)| summary.map(|summary| (name.clone(), summary)))
             .collect::<HashMap<_, _>>();
         let mut changed = false;
 
@@ -158,7 +164,7 @@ fn parse_c(source: &str) -> anyhow::Result<tree_sitter::Tree> {
 fn scan_file_with_project_summaries(
     file: &str,
     source: &str,
-    project_summaries: &HashMap<String, KeyFamily>,
+    project_summaries: &HashMap<String, HelperReturnSummary>,
     project_parameter_summaries: &HashMap<String, Vec<ParameterUse>>,
 ) -> anyhow::Result<Vec<Finding>> {
     let tree = parse_c(source)?;
@@ -325,21 +331,24 @@ fn context_family_for_argument(
     argument: Node<'_>,
     source: &str,
     context: &CContext,
-    function_summaries: &HashMap<String, KeyFamily>,
+    function_summaries: &HashMap<String, HelperReturnSummary>,
 ) -> Option<KeyFamily> {
     match argument.kind() {
         "identifier" => {
             let name = node_text(argument, source).trim().to_ascii_lowercase();
-            context
-                .evp_contexts
-                .get(&name)
-                .copied()
-                .or_else(|| function_summaries.get(&name).copied())
+            context.evp_contexts.get(&name).copied().or_else(|| {
+                match function_summaries.get(&name).copied()? {
+                    HelperReturnSummary::Family(family) => Some(family),
+                    HelperReturnSummary::Parameter(_) => None,
+                }
+            })
         }
-        "call_expression" => argument
-            .child_by_field_name("function")
-            .map(|function| compact(node_text(function, source)).to_ascii_lowercase())
-            .and_then(|name| function_summaries.get(&name).copied()),
+        "call_expression" => {
+            let function = argument.child_by_field_name("function")?;
+            let name = compact(node_text(function, source)).to_ascii_lowercase();
+            let summary = function_summaries.get(&name).copied()?;
+            resolve_helper_return(summary, argument, source, &context.evp_contexts)
+        }
         _ => None,
     }
 }
@@ -598,7 +607,7 @@ fn collect_evp_contexts(
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
-    function_summaries: &HashMap<String, KeyFamily>,
+    function_summaries: &HashMap<String, HelperReturnSummary>,
 ) {
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
@@ -623,8 +632,12 @@ fn collect_evp_contexts(
                 } else if value.kind() == "call_expression" {
                     if let Some(function) = value.child_by_field_name("function") {
                         let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                        if let Some(family) = function_summaries.get(&helper).copied() {
-                            contexts.insert(variable, family);
+                        if let Some(summary) = function_summaries.get(&helper).copied() {
+                            if let Some(family) =
+                                resolve_helper_return(summary, value, source, contexts)
+                            {
+                                contexts.insert(variable, family);
+                            }
                         }
                     }
                 }
@@ -650,8 +663,8 @@ fn collect_evp_contexts(
 fn collect_function_summaries(
     root: Node<'_>,
     source: &str,
-    known_summaries: &HashMap<String, KeyFamily>,
-) -> HashMap<String, KeyFamily> {
+    known_summaries: &HashMap<String, HelperReturnSummary>,
+) -> HashMap<String, HelperReturnSummary> {
     let mut summaries = HashMap::new();
     collect_function_summaries_recursive(root, source, known_summaries, &mut summaries);
     summaries
@@ -660,8 +673,8 @@ fn collect_function_summaries(
 fn collect_function_summaries_recursive(
     node: Node<'_>,
     source: &str,
-    known_summaries: &HashMap<String, KeyFamily>,
-    summaries: &mut HashMap<String, KeyFamily>,
+    known_summaries: &HashMap<String, HelperReturnSummary>,
+    summaries: &mut HashMap<String, HelperReturnSummary>,
 ) {
     if node.kind() == "function_definition" {
         if let (Some(declarator), Some(body)) = (
@@ -672,10 +685,15 @@ fn collect_function_summaries_recursive(
                 if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
                     if let Some(name) = find_identifier(name_node, source) {
                         let context = CContext::from_source("", node_text(node, source));
-                        if let Some(family) =
-                            returned_context_family(body, source, &context, known_summaries)
-                        {
-                            summaries.insert(name, family);
+                        let parameter_indices = parameter_indices(function_declarator, source);
+                        if let Some(summary) = returned_context_family(
+                            body,
+                            source,
+                            &context,
+                            known_summaries,
+                            &parameter_indices,
+                        ) {
+                            summaries.insert(name, summary);
                         }
                     }
                 }
@@ -694,29 +712,55 @@ fn returned_context_family(
     node: Node<'_>,
     source: &str,
     context: &CContext,
-    known_summaries: &HashMap<String, KeyFamily>,
-) -> Option<KeyFamily> {
+    known_summaries: &HashMap<String, HelperReturnSummary>,
+    parameter_indices: &HashMap<String, usize>,
+) -> Option<HelperReturnSummary> {
     if node.kind() == "return_statement" {
         let expression = compact(node_text(node, source)).to_ascii_lowercase();
         if let Some(family) =
             family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa)
         {
-            return Some(family);
+            return Some(HelperReturnSummary::Family(family));
         }
 
         if let Some(call) = find_node_kind(node, "call_expression") {
-            if let Some(function) = call.child_by_field_name("function") {
-                let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                return known_summaries.get(&helper).copied();
+            let function = call.child_by_field_name("function")?;
+            let helper = compact(node_text(function, source)).to_ascii_lowercase();
+            if let Some(summary) = known_summaries.get(&helper).copied() {
+                return match summary {
+                    HelperReturnSummary::Family(family) => {
+                        Some(HelperReturnSummary::Family(family))
+                    }
+                    HelperReturnSummary::Parameter(index) => {
+                        let arguments = call.child_by_field_name("arguments")?;
+                        let argument = arguments.named_child(index)?;
+                        let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+                        if let Some(family) = family_from_argument(&expression) {
+                            Some(HelperReturnSummary::Family(family))
+                        } else {
+                            parameter_indices
+                                .get(&expression)
+                                .copied()
+                                .map(HelperReturnSummary::Parameter)
+                        }
+                    }
+                };
             }
+            return constructor_return_summary(call, source, parameter_indices);
         }
         return None;
     }
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(family) = returned_context_family(child, source, context, known_summaries) {
-                return Some(family);
+            if let Some(summary) = returned_context_family(
+                child,
+                source,
+                context,
+                known_summaries,
+                parameter_indices,
+            ) {
+                return Some(summary);
             }
         }
     }
