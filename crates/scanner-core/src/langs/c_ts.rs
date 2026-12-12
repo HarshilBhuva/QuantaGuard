@@ -1675,6 +1675,84 @@ void caller(void) {
     }
 
     #[test]
+    fn propagates_context_family_through_multi_hop_helper_parameters() {
+        let source = r#"
+void encrypt_leaf(int flags, EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_encrypt_init(ctx);
+}
+
+void encrypt_middle(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_CTX *alias = ctx;
+    encrypt_leaf(0, alias);
+}
+
+void encrypt_outer(EVP_PKEY_CTX *ctx) {
+    encrypt_middle(ctx);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    encrypt_outer(ctx);
+}
+"#;
+
+        let findings = scan_file("multi_hop_parameter.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+        assert!(findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_outer")));
+    }
+
+    #[test]
+    fn propagates_context_family_through_multi_hop_helpers_across_files() {
+        let operations = r#"
+void sign_leaf(int flags, EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_sign_init(ctx);
+}
+"#;
+        let middle = r#"
+void sign_middle(EVP_PKEY_CTX *ctx) {
+    sign_leaf(0, ctx);
+}
+"#;
+        let outer = r#"
+void sign_outer(EVP_PKEY_CTX *ctx) {
+    sign_middle(ctx);
+}
+"#;
+        let caller = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    sign_outer(ctx);
+}
+"#;
+        let files = vec![
+            ("operations.c".to_string(), operations.to_string()),
+            ("middle.c".to_string(), middle.to_string()),
+            ("outer.c".to_string(), outer.to_string()),
+            ("caller.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert_eq!(
+            findings[3]
+                .iter()
+                .filter(|finding| finding.primitive == "ECDSA")
+                .count(),
+            1
+        );
+        assert!(findings[3]
+            .iter()
+            .any(|finding| finding.snippet.contains("sign_outer")));
+    }
+
+    #[test]
     fn resolves_context_family_through_cross_file_helper_parameter() {
         let helper = r#"
 void sign_with_context(EVP_PKEY_CTX *ctx) {
