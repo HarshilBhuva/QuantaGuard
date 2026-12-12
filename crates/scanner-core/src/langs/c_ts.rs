@@ -156,6 +156,16 @@ fn insert_context_binding(
         .push(ContextBinding { offset, family });
 }
 
+fn has_context_binding_at(
+    contexts: &HashMap<String, Vec<ContextBinding>>,
+    variable: &str,
+    byte_offset: usize,
+) -> bool {
+    contexts
+        .get(variable)
+        .is_some_and(|bindings| bindings.iter().any(|binding| binding.offset <= byte_offset))
+}
+
 fn context_family_at(
     contexts: &HashMap<String, Vec<ContextBinding>>,
     variable: &str,
@@ -1178,6 +1188,8 @@ fn classify_call(
     }
 
     let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
+    let has_context_binding =
+        has_context_binding_at(&context.evp_contexts, first_argument, byte_offset);
 
     // EVP key-context constructors establish the family for later operations;
     // creating the context alone is not reported as a cryptographic operation.
@@ -1225,7 +1237,7 @@ fn classify_call(
         return match family {
             Some(KeyFamily::Ec) => Some(("ECDH", Confidence::Medium)),
             Some(KeyFamily::Dh) => None,
-            _ if context.ecdh => Some(("ECDH", Confidence::Medium)),
+            _ if !has_context_binding && context.ecdh => Some(("ECDH", Confidence::Medium)),
             _ => None,
         };
     }
