@@ -218,6 +218,33 @@ mod tests {
     }
 
     #[test]
+    fn ignores_schnorr_and_eddsa_key_apis() {
+        let schnorr = r#"
+            use k256::schnorr::{SigningKey, VerifyingKey};
+
+            fn sign_and_verify() {
+                let signing_key = SigningKey::from_bytes(&secret).unwrap();
+                let verifying_key = VerifyingKey::from_bytes(&public).unwrap();
+                let signature = signing_key.sign(message);
+                verifying_key.verify(message, &signature).unwrap();
+            }
+        "#;
+        let eddsa = r#"
+            use ed448_goldilocks::sign::{SigningKey, VerifyingKey};
+
+            fn sign_and_verify() {
+                let signing_key = SigningKey::from(secret);
+                let verifying_key = VerifyingKey::from_bytes(&public).unwrap();
+                let signature = signing_key.sign(message);
+                verifying_key.verify(message, &signature).unwrap();
+            }
+        "#;
+
+        assert!(scan_rust_source("schnorr.rs", schnorr).unwrap().is_empty());
+        assert!(scan_rust_source("ed448.rs", eddsa).unwrap().is_empty());
+    }
+
+    #[test]
     fn ignores_unrelated_sign_and_verify_methods() {
         let source = r#"
             fn unrelated() {
