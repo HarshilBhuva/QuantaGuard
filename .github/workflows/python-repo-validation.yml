@@ -1,0 +1,105 @@
+name: Python Repository Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-repo-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-python-repositories:
+    name: Scan real Python crypto repositories
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out QuantaGuard
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build QuantaGuard scanner
+        run: cargo build --locked -p quantaguard-cli
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: py/pyproject.toml
+
+      - name: Install Python migration pipeline
+        run: python -m pip install -e "./py"
+
+      - name: Fetch pinned Python cryptography repositories
+        env:
+          CRYPTOGRAPHY_COMMIT: a7e4d927512ac0a6b3a856d1b4263540b9e74eeb
+          PYCRYPTODOME_COMMIT: e7da596859057e7e13b645c97c1506988c91f6f7
+        run: |
+          mkdir -p "${RUNNER_TEMP}/python-targets"
+          git clone --filter=blob:none --no-checkout https://github.com/pyca/cryptography.git "${RUNNER_TEMP}/python-targets/cryptography"
+          git -C "${RUNNER_TEMP}/python-targets/cryptography" fetch --depth 1 origin "${CRYPTOGRAPHY_COMMIT}"
+          git -C "${RUNNER_TEMP}/python-targets/cryptography" checkout --detach FETCH_HEAD
+          git -C "${RUNNER_TEMP}/python-targets/cryptography" rev-parse HEAD
+
+          git clone --filter=blob:none --no-checkout https://github.com/Legrandin/pycryptodome.git "${RUNNER_TEMP}/python-targets/pycryptodome"
+          git -C "${RUNNER_TEMP}/python-targets/pycryptodome" fetch --depth 1 origin "${PYCRYPTODOME_COMMIT}"
+          git -C "${RUNNER_TEMP}/python-targets/pycryptodome" checkout --detach FETCH_HEAD
+          git -C "${RUNNER_TEMP}/python-targets/pycryptodome" rev-parse HEAD
+
+      - name: Scan pinned Python repositories
+        run: |
+          mkdir -p artifacts
+          cargo run --locked --bin quantaguard -- scan "${RUNNER_TEMP}/python-targets" --out artifacts/findings.json
+          python - <<'PY'
+          import collections
+          import json
+
+          findings = json.load(open("artifacts/findings.json"))["findings"]
+          counts = collections.Counter(item["primitive"] for item in findings)
+          print(f"Total findings: {len(findings)}")
+          print(f"By primitive: {dict(counts)}")
+          assert findings, "No findings in pinned Python cryptography repositories"
+          assert counts["RSA"] + counts["RSA-SIGN"] > 0, "No RSA findings"
+          assert counts["ECDSA"] > 0, "No ECDSA findings"
+          PY
+
+      - name: Generate migration report and advisory patch
+        run: |
+          quantaguard report --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --output artifacts/migration-report.md
+          quantaguard patch --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --source-root "${RUNNER_TEMP}/python-targets" --output artifacts/migration-advisory.patch
+          test -s artifacts/migration-report.md
+          test -s artifacts/migration-advisory.patch
+
+      - name: Validate generated evidence bundle
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          findings = json.loads(Path("artifacts/findings.json").read_text())
+          report = Path("artifacts/migration-report.md").read_text()
+          patch = Path("artifacts/migration-advisory.patch").read_text()
+          assert findings["findings"], "scanner output is empty"
+          assert "QuantaGuard PQC Migration Report" in report
+          assert "QuantaGuard migration review required." in patch
+          print(f"Validated {len(findings['findings'])} Python findings.")
+          PY
+
+      - name: Upload Python evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantaguard-python-phase-6-evidence
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
