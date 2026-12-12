@@ -115,9 +115,7 @@ fn classify_call(
     {
         return Some(("RSA-SIGN", Confidence::Medium));
     }
-    if (function.contains("pkcs1_15.new") || function.contains("pss.new"))
-        && context.rsa
-    {
+    if (function.contains("pkcs1_15.new") || function.contains("pss.new")) && context.rsa {
         return Some(("RSA-SIGN", Confidence::High));
     }
 
@@ -165,7 +163,10 @@ fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
 }
 
 fn compact(value: &str) -> String {
-    value.chars().filter(|character| !character.is_whitespace()).collect()
+    value
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect()
 }
 
 #[cfg(test)]
@@ -208,9 +209,9 @@ ec_private_key.exchange(ec.ECDH(), peer_public_key)
         assert!(findings.iter().any(|finding| {
             finding.primitive == "ECDSA" && finding.snippet.contains("ec.ECDSA")
         }));
-        assert!(findings.iter().any(|finding| {
-            finding.primitive == "ECDH" && finding.snippet.contains("ec.ECDH")
-        }));
+        assert!(findings
+            .iter()
+            .any(|finding| { finding.primitive == "ECDH" && finding.snippet.contains("ec.ECDH") }));
         assert!(findings
             .iter()
             .all(|finding| finding.language == Language::Python));
