@@ -15,14 +15,14 @@ enum HelperReturnSummary {
     Parameter(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ParameterOperation {
     Encrypt,
     Sign,
     Derive,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum ParameterUse {
     Operation {
         parameter_index: usize,
@@ -509,8 +509,7 @@ fn resolve_parameter_uses(
                     callee_parameter_index,
                 } => {
                     if let Some(family) = argument_families.get(parameter_index).copied() {
-                        let forwarded_families =
-                            HashMap::from([(*callee_parameter_index, family)]);
+                        let forwarded_families = HashMap::from([(*callee_parameter_index, family)]);
                         resolve_parameter_uses(
                             callee,
                             &forwarded_families,
@@ -590,7 +589,7 @@ fn collect_parameter_summaries_recursive(
                                     }
                                 }
                             }
-                            uses.sort_by_key(|item| item.parameter_index);
+                            uses.sort();
                             uses.dedup();
                             if !uses.is_empty() {
                                 summaries.insert(name, uses);
@@ -865,9 +864,7 @@ fn collect_parameter_operations_recursive(
                     .named_child(0)
                     .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
                     .unwrap_or_default();
-                if simple_identifier(&first_argument)
-                    .is_some_and(|name| aliases.contains(&name))
-                {
+                if simple_identifier(&first_argument).is_some_and(|name| aliases.contains(&name)) {
                     let use_summary = ParameterUse::Operation {
                         parameter_index,
                         operation,
