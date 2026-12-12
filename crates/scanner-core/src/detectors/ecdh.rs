@@ -40,7 +40,10 @@ impl<'a> EcdhVisitor<'a> {
     }
 
     fn is_bound_secret(&self, name: &str) -> bool {
-        self.ecdh_scopes.iter().rev().any(|scope| scope.contains(name))
+        self.ecdh_scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(name))
     }
 
     fn is_ecdh_expression(&self, expr: &Expr) -> bool {
@@ -100,11 +103,7 @@ impl<'a, 'ast> Visit<'ast> for EcdhVisitor<'a> {
             .iter()
             .any(|marker| name.contains(&compact_tokens(marker)))
         {
-            self.push(
-                node_line(&Expr::Call(node.clone())),
-                name,
-                Confidence::High,
-            );
+            self.push(node_line(&Expr::Call(node.clone())), name, Confidence::High);
         }
         visit::visit_expr_call(self, node);
     }
@@ -112,8 +111,7 @@ impl<'a, 'ast> Visit<'ast> for EcdhVisitor<'a> {
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         let receiver = node.receiver.to_token_stream().to_string();
         let method = node.method.to_string();
-        if self.is_ecdh_expression(&node.receiver)
-            && ECDH_METHOD_MARKERS.contains(&method.as_str())
+        if self.is_ecdh_expression(&node.receiver) && ECDH_METHOD_MARKERS.contains(&method.as_str())
         {
             self.push(
                 node_line(&Expr::MethodCall(node.clone())),
@@ -175,9 +173,7 @@ mod tests {
             }
         "#;
 
-        assert!(scan_rust_source("sample.rs", source)
-            .unwrap()
-            .is_empty());
+        assert!(scan_rust_source("sample.rs", source).unwrap().is_empty());
     }
 
     #[test]
@@ -193,8 +189,7 @@ mod tests {
 
         let findings = scan_rust_source("sample.rs", source).unwrap();
         assert!(!findings.iter().any(|finding| {
-            finding.confidence == Confidence::Medium
-                && finding.snippet.contains("diffie_hellman")
+            finding.confidence == Confidence::Medium && finding.snippet.contains("diffie_hellman")
         }));
     }
 }
