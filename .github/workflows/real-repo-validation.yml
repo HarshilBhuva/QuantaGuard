@@ -1,0 +1,114 @@
+name: Real Repository Validation
+
+on:
+  push:
+    branches:
+      - 'feat/real-repo-validation'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-repo-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBCLANG_PATH: /usr/lib/llvm-14/lib
+
+jobs:
+  validate-real-repositories:
+    name: Scan real Rust repositories and generate evidence
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out QuantaGuard
+        uses: actions/checkout@v4
+
+      - name: Install native liboqs build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build libssl-dev pkg-config libclang-14-dev
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build QuantaGuard
+        run: cargo build --workspace --locked
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: py/pyproject.toml
+
+      - name: Install Python migration pipeline
+        run: python -m pip install -e "./py"
+
+      - name: Fetch pinned real-world Rust repositories
+        env:
+          RSA_COMMIT: 39130d8e7421dba1b2a95a59a6b69d97baed7e28
+          CURVES_COMMIT: 42d76c29f2663c334b344ed75310259d09223a96
+        run: |
+          mkdir -p "${RUNNER_TEMP}/targets"
+          git clone --filter=blob:none --no-checkout https://github.com/RustCrypto/RSA.git "${RUNNER_TEMP}/targets/rustcrypto-rsa"
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-rsa" fetch --depth 1 origin "${RSA_COMMIT}"
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-rsa" checkout --detach FETCH_HEAD
+
+          git clone --filter=blob:none --no-checkout https://github.com/RustCrypto/elliptic-curves.git "${RUNNER_TEMP}/targets/rustcrypto-elliptic-curves"
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-elliptic-curves" fetch --depth 1 origin "${CURVES_COMMIT}"
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-elliptic-curves" checkout --detach FETCH_HEAD
+
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-rsa" rev-parse HEAD
+          git -C "${RUNNER_TEMP}/targets/rustcrypto-elliptic-curves" rev-parse HEAD
+
+      - name: Scan pinned repositories
+        run: |
+          mkdir -p artifacts
+          cargo run --locked --bin quantaguard -- scan "${RUNNER_TEMP}/targets" --out artifacts/findings.json
+          python -c 'import json; p=json.load(open("artifacts/findings.json")); n=len(p["findings"]); print(f"Total findings: {n}"); assert n > 0, "No findings in pinned real-world repositories"'
+
+      - name: Generate migration report and advisory patch
+        run: |
+          quantaguard report --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --output artifacts/migration-report.md
+          quantaguard patch --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --source-root "${RUNNER_TEMP}/targets" --output artifacts/migration-advisory.patch
+          test -s artifacts/migration-report.md
+          test -s artifacts/migration-advisory.patch
+
+      - name: Run reproducible PQC benchmark
+        run: |
+          cargo run --locked -p pqc-bench -- --iterations 25 --warmup 3 --output artifacts/pqc-benchmark.json
+          test -s artifacts/pqc-benchmark.json
+
+      - name: Validate generated evidence bundle
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          findings = json.loads(Path("artifacts/findings.json").read_text())
+          benchmark = json.loads(Path("artifacts/pqc-benchmark.json").read_text())
+          report = Path("artifacts/migration-report.md").read_text()
+          patch = Path("artifacts/migration-advisory.patch").read_text()
+          assert findings["findings"], "scanner output is empty"
+          assert benchmark["results"], "benchmark output is empty"
+          assert "QuantaGuard PQC Migration Report" in report
+          assert "QuantaGuard migration review required." in patch
+          print(f"Validated {len(findings['findings'])} findings and {len(benchmark['results'])} benchmark operations.")
+          PY
+
+      - name: Upload evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantaguard-phase-5-evidence
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
