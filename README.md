@@ -103,7 +103,7 @@ The Phase 7 workflow scans the `demos/` and `test/` trees from this pinned upstr
 |---|---|
 | openssl/openssl | `170c90a991587f28dbe518709c9bd57876647099` |
 
-The validated run produced **162 findings**: 65 RSA key/key-transport, 14 RSA-signature, 62 ECDH, and 21 ECDSA findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; EVP classifications use function-level key-family context and still require human review.
+The validated run produced **128 findings**: 65 RSA key/key-transport, 14 RSA-signature, 28 ECDH, and 21 ECDSA findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; EVP classifications use function-level key-family context and still require human review.
 
 ## Roadmap
 
