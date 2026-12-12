@@ -184,8 +184,8 @@ fn classify_call(
             | "evp_pkey_sign"
             | "evp_pkey_verify_init"
             | "evp_pkey_verify"
-            | "evp_digest_signinit"
-            | "evp_digest_verifyinit"
+            | "evp_digestsigninit"
+            | "evp_digestverifyinit"
     ) {
         if context.rsa {
             return Some(("RSA-SIGN", Confidence::Medium));
@@ -291,16 +291,6 @@ void evp_operations(void) {
 
     #[test]
     fn ignores_unrelated_function_names() {
-        let source = r#"
-void unrelated(void) {
-    rsa_new();
-    ecdh_compute_key();
-    ecdsa_sign();
-}
-"#;
-
-        // These names are crypto-specific even without an import. The negative
-        // case therefore uses ordinary methods with similar semantics.
         let source = r#"
 void unrelated(void) {
     key_sign();
