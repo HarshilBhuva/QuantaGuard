@@ -139,7 +139,15 @@ fn visit_node(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            visit_node(child, file, source, &local_context, function_summaries, findings, seen);
+            visit_node(
+                child,
+                file,
+                source,
+                &local_context,
+                function_summaries,
+                findings,
+                seen,
+            );
         }
     }
 }
@@ -200,10 +208,7 @@ fn collect_evp_contexts(
     }
 }
 
-fn collect_function_summaries(
-    root: Node<'_>,
-    source: &str,
-) -> HashMap<String, KeyFamily> {
+fn collect_function_summaries(root: Node<'_>, source: &str) -> HashMap<String, KeyFamily> {
     let mut summaries = HashMap::new();
     collect_function_summaries_recursive(root, source, &mut summaries);
     summaries
@@ -239,19 +244,10 @@ fn collect_function_summaries_recursive(
     }
 }
 
-fn returned_context_family(
-    node: Node<'_>,
-    source: &str,
-    context: &CContext,
-) -> Option<KeyFamily> {
+fn returned_context_family(node: Node<'_>, source: &str, context: &CContext) -> Option<KeyFamily> {
     if node.kind() == "return_statement" {
         let expression = compact(node_text(node, source)).to_ascii_lowercase();
-        return family_from_initializer(
-            &expression,
-            context.rsa,
-            context.ecdh,
-            context.ecdsa,
-        );
+        return family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa);
     }
 
     for index in 0..node.child_count() {
@@ -554,7 +550,9 @@ void perform_operation(void) {
                 .count(),
             2
         );
-        assert!(findings.iter().all(|finding| !finding.snippet.contains("make_rsa_context")));
+        assert!(findings
+            .iter()
+            .all(|finding| !finding.snippet.contains("make_rsa_context")));
     }
 
     #[test]
