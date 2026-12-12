@@ -300,6 +300,26 @@ void evp_operations(void) {
     }
 
     #[test]
+    fn does_not_leak_evp_key_family_context_between_functions() {
+        let source = r#"
+void exchange(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_derive_init(ctx);
+}
+
+void unrelated(void) {
+    EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NULL);
+}
+"#;
+
+        let findings = scan_file("mixed.c", source).unwrap();
+        assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.snippet.contains("EVP_PKEY_CTX_new_from_pkey")));
+    }
+
+    #[test]
     fn ignores_unrelated_function_names() {
         let source = r#"
 void unrelated(void) {
