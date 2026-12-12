@@ -156,6 +156,16 @@ fn insert_context_binding(
         .push(ContextBinding { offset, family });
 }
 
+fn has_context_binding_at(
+    contexts: &HashMap<String, Vec<ContextBinding>>,
+    variable: &str,
+    byte_offset: usize,
+) -> bool {
+    contexts
+        .get(variable)
+        .is_some_and(|bindings| bindings.iter().any(|binding| binding.offset <= byte_offset))
+}
+
 fn context_family_at(
     contexts: &HashMap<String, Vec<ContextBinding>>,
     variable: &str,
@@ -878,6 +888,46 @@ fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
     None
 }
 
+fn changed_context_variables(
+    base: &HashMap<String, Vec<ContextBinding>>,
+    branch: &HashMap<String, Vec<ContextBinding>>,
+    start: usize,
+    end: usize,
+) -> HashSet<String> {
+    branch
+        .iter()
+        .filter_map(|(variable, bindings)| {
+            let base_len = base.get(variable).map_or(0, Vec::len);
+            bindings
+                .iter()
+                .skip(base_len)
+                .any(|binding| binding.offset >= start && binding.offset <= end)
+                .then(|| variable.clone())
+        })
+        .collect()
+}
+
+fn append_context_events(
+    destination: &mut HashMap<String, Vec<ContextBinding>>,
+    source: &HashMap<String, Vec<ContextBinding>>,
+    start: usize,
+    end: usize,
+) {
+    for (variable, bindings) in source {
+        for binding in bindings
+            .iter()
+            .filter(|binding| binding.offset >= start && binding.offset <= end)
+        {
+            insert_context_binding(
+                destination,
+                variable.clone(),
+                binding.offset,
+                binding.family,
+            );
+        }
+    }
+}
+
 fn collect_evp_contexts(
     node: Node<'_>,
     source: &str,
@@ -887,6 +937,126 @@ fn collect_evp_contexts(
     ecdsa_context: bool,
     function_summaries: &HashMap<String, HelperReturnSummary>,
 ) {
+    if node.kind() == "if_statement" {
+        if let Some(condition) = node.child_by_field_name("condition") {
+            collect_evp_contexts(
+                condition,
+                source,
+                contexts,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+                function_summaries,
+            );
+        }
+
+        let base_contexts = contexts.clone();
+        let consequence = node.child_by_field_name("consequence");
+        let alternative = node.child_by_field_name("alternative");
+        let mut then_contexts = base_contexts.clone();
+        if let Some(consequence) = consequence {
+            collect_evp_contexts(
+                consequence,
+                source,
+                &mut then_contexts,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+                function_summaries,
+            );
+        }
+
+        let then_start = consequence
+            .map(|branch| branch.start_byte())
+            .unwrap_or(node.start_byte());
+        let then_end = consequence
+            .map(|branch| branch.end_byte())
+            .unwrap_or(node.start_byte());
+        let then_changed =
+            changed_context_variables(&base_contexts, &then_contexts, then_start, then_end);
+        append_context_events(contexts, &then_contexts, then_start, then_end);
+
+        let mut changed = then_changed.clone();
+        let mut else_contexts = base_contexts.clone();
+        if let Some(alternative) = alternative {
+            let alternative_start = alternative.start_byte();
+            for variable in &then_changed {
+                insert_context_binding(contexts, variable.clone(), alternative_start, None);
+            }
+            collect_evp_contexts(
+                alternative,
+                source,
+                &mut else_contexts,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+                function_summaries,
+            );
+            let else_changed = changed_context_variables(
+                &base_contexts,
+                &else_contexts,
+                alternative_start,
+                alternative.end_byte(),
+            );
+            changed.extend(else_changed);
+            append_context_events(
+                contexts,
+                &else_contexts,
+                alternative_start,
+                alternative.end_byte(),
+            );
+        }
+
+        for variable in changed {
+            let then_family = consequence
+                .map(|branch| context_family_at(&then_contexts, &variable, branch.end_byte()))
+                .unwrap_or_else(|| context_family_at(&base_contexts, &variable, node.start_byte()));
+            let else_family = alternative
+                .map(|branch| context_family_at(&else_contexts, &variable, branch.end_byte()))
+                .unwrap_or_else(|| context_family_at(&base_contexts, &variable, node.start_byte()));
+            let merged = (then_family == else_family)
+                .then_some(then_family)
+                .flatten();
+            insert_context_binding(contexts, variable, node.end_byte(), merged);
+        }
+        return;
+    }
+
+    if matches!(
+        node.kind(),
+        "for_statement" | "while_statement" | "do_statement"
+    ) {
+        let base_contexts = contexts.clone();
+        let mut loop_contexts = base_contexts.clone();
+        for index in 0..node.child_count() {
+            if let Some(child) = node.child(index) {
+                collect_evp_contexts(
+                    child,
+                    source,
+                    &mut loop_contexts,
+                    rsa_context,
+                    ecdh_context,
+                    ecdsa_context,
+                    function_summaries,
+                );
+            }
+        }
+
+        let changed = changed_context_variables(
+            &base_contexts,
+            &loop_contexts,
+            node.start_byte(),
+            node.end_byte(),
+        );
+        append_context_events(contexts, &loop_contexts, node.start_byte(), node.end_byte());
+        // A loop may execute zero or multiple times. Do not carry a body-only
+        // assignment beyond the loop unless a later analysis proves it stable.
+        for variable in changed {
+            insert_context_binding(contexts, variable, node.end_byte(), None);
+        }
+        return;
+    }
+
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
             node.child_by_field_name("declarator"),
@@ -1203,6 +1373,8 @@ fn classify_call(
     }
 
     let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
+    let has_context_binding =
+        has_context_binding_at(&context.evp_contexts, first_argument, byte_offset);
 
     // EVP key-context constructors establish the family for later operations;
     // creating the context alone is not reported as a cryptographic operation.
@@ -1250,7 +1422,7 @@ fn classify_call(
         return match family {
             Some(KeyFamily::Ec) => Some(("ECDH", Confidence::Medium)),
             Some(KeyFamily::Dh) => None,
-            _ if context.ecdh => Some(("ECDH", Confidence::Medium)),
+            _ if !has_context_binding && context.ecdh => Some(("ECDH", Confidence::Medium)),
             _ => None,
         };
     }
@@ -1324,6 +1496,91 @@ void crypto_operations(void) {
         assert!(findings
             .iter()
             .all(|finding| finding.language == Language::C));
+    }
+
+    #[test]
+    fn merges_if_else_contexts_only_when_both_paths_agree() {
+        let source = r#"
+void caller(int condition) {
+    EVP_PKEY_CTX *ctx;
+    if (condition) {
+        ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    } else {
+        ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    }
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("if_else_merge.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_context_after_conflicting_if_else_paths() {
+        let source = r#"
+void caller(int condition) {
+    EVP_PKEY_CTX *ctx;
+    if (condition) {
+        ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    } else {
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    }
+    EVP_PKEY_encrypt_init(ctx);
+    EVP_PKEY_derive_init(ctx);
+}
+"#;
+
+        let findings = scan_file("if_else_conflict.c", source).unwrap();
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.primitive == "RSA" || finding.primitive == "ECDH"));
+    }
+
+    #[test]
+    fn invalidates_context_after_one_sided_if_assignment() {
+        let source = r#"
+void caller(int condition) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    if (condition) {
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    }
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("if_without_else.c", source).unwrap();
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
+    }
+
+    #[test]
+    fn invalidates_loop_body_only_context_after_loop() {
+        let source = r#"
+void caller(int condition) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    while (condition) {
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+        EVP_PKEY_derive_init(ctx);
+    }
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("loop_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            1
+        );
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
