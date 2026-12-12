@@ -771,8 +771,12 @@ fn collect_evp_contexts(
             );
         }
 
-        let then_start = consequence.map(|branch| branch.start_byte()).unwrap_or(node.start_byte());
-        let then_end = consequence.map(|branch| branch.end_byte()).unwrap_or(node.start_byte());
+        let then_start = consequence
+            .map(|branch| branch.start_byte())
+            .unwrap_or(node.start_byte());
+        let then_end = consequence
+            .map(|branch| branch.end_byte())
+            .unwrap_or(node.start_byte());
         let then_changed =
             changed_context_variables(&base_contexts, &then_contexts, then_start, then_end);
         append_context_events(contexts, &then_contexts, then_start, then_end);
@@ -815,13 +819,18 @@ fn collect_evp_contexts(
             let else_family = alternative
                 .map(|branch| context_family_at(&else_contexts, &variable, branch.end_byte()))
                 .unwrap_or_else(|| context_family_at(&base_contexts, &variable, node.start_byte()));
-            let merged = (then_family == else_family).then_some(then_family).flatten();
+            let merged = (then_family == else_family)
+                .then_some(then_family)
+                .flatten();
             insert_context_binding(contexts, variable, node.end_byte(), merged);
         }
         return;
     }
 
-    if matches!(node.kind(), "for_statement" | "while_statement" | "do_statement") {
+    if matches!(
+        node.kind(),
+        "for_statement" | "while_statement" | "do_statement"
+    ) {
         let base_contexts = contexts.clone();
         let mut loop_contexts = base_contexts.clone();
         for index in 0..node.child_count() {
@@ -844,12 +853,7 @@ fn collect_evp_contexts(
             node.start_byte(),
             node.end_byte(),
         );
-        append_context_events(
-            contexts,
-            &loop_contexts,
-            node.start_byte(),
-            node.end_byte(),
-        );
+        append_context_events(contexts, &loop_contexts, node.start_byte(), node.end_byte());
         // A loop may execute zero or multiple times. Do not carry a body-only
         // assignment beyond the loop unless a later analysis proves it stable.
         for variable in changed {
@@ -1355,9 +1359,7 @@ void caller(int condition) {
 "#;
 
         let findings = scan_file("if_without_else.c", source).unwrap();
-        assert!(!findings
-            .iter()
-            .any(|finding| finding.primitive == "RSA"));
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
