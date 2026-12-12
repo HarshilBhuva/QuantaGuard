@@ -48,6 +48,7 @@ jobs:
         env:
           RSA_COMMIT: 39130d8e7421dba1b2a95a59a6b69d97baed7e28
           CURVES_COMMIT: 42d76c29f2663c334b344ed75310259d09223a96
+          X25519_COMMIT: 2ddda07333e5028698d8618428c783264ae38b40
         run: |
           mkdir -p "${RUNNER_TEMP}/targets"
           git clone --filter=blob:none --no-checkout https://github.com/RustCrypto/RSA.git "${RUNNER_TEMP}/targets/rustcrypto-rsa"
@@ -60,6 +61,11 @@ jobs:
 
           git -C "${RUNNER_TEMP}/targets/rustcrypto-rsa" rev-parse HEAD
           git -C "${RUNNER_TEMP}/targets/rustcrypto-elliptic-curves" rev-parse HEAD
+
+          git clone --filter=blob:none --no-checkout https://github.com/dalek-cryptography/x25519-dalek.git "${RUNNER_TEMP}/targets/x25519-dalek"
+          git -C "${RUNNER_TEMP}/targets/x25519-dalek" fetch --depth 1 origin "${X25519_COMMIT}"
+          git -C "${RUNNER_TEMP}/targets/x25519-dalek" checkout --detach FETCH_HEAD
+          git -C "${RUNNER_TEMP}/targets/x25519-dalek" rev-parse HEAD
 
       - name: Scan pinned repositories
         run: |
