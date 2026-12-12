@@ -25,9 +25,7 @@ class MarkdownReport:
         ]
         for key in sorted(counts):
             match = next(item for item in recommendations if item.mapping_key == key)
-            lines.append(
-                f"| {key} | {match.operation} | {counts[key]} | {match.replacement} |"
-            )
+            lines.append(f"| {key} | {match.operation} | {counts[key]} | {match.replacement} |")
         lines.extend(["", "## Findings", ""])
         if not recommendations:
             lines.append("No classical cryptographic primitives were reported.")
