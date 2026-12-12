@@ -27,10 +27,7 @@ const RSA_METHOD_MARKERS: &[&str] = &[
     "verify",
 ];
 
-const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &[
-    "pkcs1v15::SigningKey",
-    "pss::SigningKey",
-];
+const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &["pkcs1v15::SigningKey", "pss::SigningKey"];
 const RSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "public_key", "to_public_key", "unwrap"];
 
 pub struct RsaVisitor<'a> {
@@ -245,16 +242,13 @@ mod tests {
             finding.primitive == "RSA" && finding.snippet.contains("PrivateKey::generate")
         }));
         assert!(findings.iter().any(|finding| {
-            finding.primitive == "RSA"
-                && finding.snippet.contains("public_key.oaep_encrypt")
+            finding.primitive == "RSA" && finding.snippet.contains("public_key.oaep_encrypt")
         }));
         assert!(findings.iter().any(|finding| {
-            finding.primitive == "RSA"
-                && finding.snippet.contains("private_key.oaep_decrypt")
+            finding.primitive == "RSA" && finding.snippet.contains("private_key.oaep_decrypt")
         }));
         assert!(findings.iter().any(|finding| {
-            finding.primitive == "RSA-SIGN"
-                && finding.snippet.contains("pss::SigningKey")
+            finding.primitive == "RSA-SIGN" && finding.snippet.contains("pss::SigningKey")
         }));
     }
 
