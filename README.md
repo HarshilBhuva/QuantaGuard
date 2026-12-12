@@ -16,15 +16,16 @@ and preparing reviewable migration guidance.
 | Python migration mapper | Implemented | Maps findings through the YAML primitive catalog |
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
-| Python/C source detectors | Not implemented | Tree-sitter dependencies are present; detector logic remains future work |
+| Python source detector | Implemented | Tree-sitter AST detection for RSA, ECDH/X25519, and ECDSA APIs |
+| C source detector | Not implemented | Tree-sitter C dependency is present; detector logic remains future work |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
 
-1. **Discovery:** Rust scanner walks source trees and emits normalized JSON findings.
+1. **Discovery:** Rust scanner parses Rust and Python source trees and emits normalized JSON findings.
 2. **Assessment:** Python validates findings and maps classical primitives to candidate PQC replacements.
 3. **Migration planning:** Markdown reports and advisory unified patches provide review context.
-4. **Verification:** CI checks formatting, compilation, tests, and linting. Benchmark validation is a planned phase.
+4. **Verification:** CI checks formatting, compilation, tests, linting, liboqs runtime smoke tests, and pinned real-repository scans.
 
 ## PQC migration catalog
 
@@ -66,8 +67,9 @@ GitHub Actions runs:
 
 - Rust formatting, workspace checks, tests, build, and Clippy.
 - Python formatting, Ruff lint, and pytest.
-- Real-repository validation against pinned RustCrypto RSA, elliptic-curves, and X25519 sources.
-- A generated evidence bundle containing scanner findings, a Markdown migration report, and a review-only unified patch.
+- Rust real-repository validation against pinned RustCrypto RSA, elliptic-curves, and X25519 sources.
+- Python real-repository validation against pinned pyca/cryptography and PyCryptodome sources.
+- Generated evidence bundles containing scanner findings, Markdown migration reports, and review-only unified patches.
 
 ## Real-repository validation
 
@@ -81,12 +83,25 @@ The Phase 5 workflow scans reproducible upstream snapshots:
 
 The validated run produced **61 findings** and a migration report grouping them into 16 ECDH, 23 ECDSA, 14 RSA key-transport, and 8 RSA-signature recommendations. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. These are static source-analysis findings and review annotations, not proof that any particular protocol can be migrated without compatibility work.
 
+## Python real-repository validation
+
+The Phase 6 workflow scans reproducible upstream snapshots:
+
+| Repository | Pinned commit |
+|---|---|
+| pyca/cryptography | `a7e4d927512ac0a6b3a856d1b4263540b9e74eeb` |
+| Legrandin/pycryptodome | `e7da596859057e7e13b645c97c1506988c91f6f7` |
+
+The validated run produced **347 findings**: 79 ECDH, 55 ECDSA, 127 RSA key-generation/encryption, and 86 RSA-signature findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings include upstream tests and examples and must be reviewed in their protocol context.
+
 ## Roadmap
 
 1. **Complete:** binding-aware Rust RSA detection, including current RSA 0.10 key-generation and signature APIs.
 2. **Complete:** binding-aware Rust ECDH and ECDSA detection, with regression coverage against Schnorr and EdDSA false positives.
 3. **Complete:** Python migration mapping, Markdown reporting, and advisory patch generation.
 4. **Complete:** reproducible classical-versus-PQC benchmarks for RSA-2048, P-256, ML-KEM-768, and ML-DSA-65.
-5. **Complete:** end-to-end validation against pinned real RustCrypto and X25519 repositories.
+5. **Complete:** end-to-end Rust validation against pinned RustCrypto and X25519 repositories.
+6. **Complete:** Tree-sitter Python detection for RSA, ECDH/X25519, and ECDSA APIs, validated against pinned real repositories.
+7. **Next:** C source detection for OpenSSL RSA, ECDH, and ECDSA APIs.
 
-Python and C source detection remain planned follow-up work; they are not currently advertised as implemented.
+C source detection remains planned follow-up work; it is not currently advertised as implemented.
