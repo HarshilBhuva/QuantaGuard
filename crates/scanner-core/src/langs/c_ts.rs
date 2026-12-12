@@ -462,7 +462,7 @@ fn collect_parameter_operations_recursive(
     context_variables: &mut HashSet<String>,
     uses: &mut Vec<ParameterUse>,
 ) {
-    if node.kind() == "if_statement" || node.kind() == "conditional_expression" {
+    if node.kind() == "if_statement" {
         if let Some(condition) = node.child_by_field_name("condition") {
             collect_parameter_operations_recursive(
                 condition,
@@ -645,8 +645,7 @@ fn collect_parameter_operations_recursive(
                     .to_ascii_lowercase();
                 if declaration.contains("evp_pkey_ctx") {
                     context_variables.insert(variable.clone());
-                    let aliases_parameter = value.kind() == "identifier"
-                        && aliases.contains(&node_text(value, source).trim().to_ascii_lowercase());
+                    let aliases_parameter = is_alias_expression(value, source, aliases);
                     if aliases_parameter {
                         aliases.insert(variable);
                     } else {
@@ -665,9 +664,7 @@ fn collect_parameter_operations_recursive(
             if left.kind() == "identifier" {
                 if let Some(variable) = find_identifier(left, source) {
                     if context_variables.contains(&variable) {
-                        let aliases_parameter = right.kind() == "identifier"
-                            && aliases
-                                .contains(&node_text(right, source).trim().to_ascii_lowercase());
+                        let aliases_parameter = is_alias_expression(right, source, aliases);
                         if aliases_parameter {
                             aliases.insert(variable);
                         } else {
@@ -714,6 +711,27 @@ fn collect_parameter_operations_recursive(
                 uses,
             );
         }
+    }
+}
+
+fn is_alias_expression(
+    expression: Node<'_>,
+    source: &str,
+    aliases: &HashSet<String>,
+) -> bool {
+    match expression.kind() {
+        "identifier" => aliases.contains(&node_text(expression, source).trim().to_ascii_lowercase()),
+        "parenthesized_expression" => expression
+            .named_child(0)
+            .is_some_and(|child| is_alias_expression(child, source, aliases)),
+        "conditional_expression" => {
+            let consequence = expression.child_by_field_name("consequence");
+            let alternative = expression.child_by_field_name("alternative");
+            matches!((consequence, alternative), (Some(left), Some(right))
+                if is_alias_expression(left, source, aliases)
+                    && is_alias_expression(right, source, aliases))
+        }
+        _ => false,
     }
 }
 
@@ -1309,6 +1327,29 @@ void encrypt_when_one_branch_aliases(EVP_PKEY_CTX *ctx, int flag) {
     EVP_PKEY_encrypt_init(alias);
 }
 
+void encrypt_when_all_switch_paths_alias(EVP_PKEY_CTX *ctx, int mode) {
+    EVP_PKEY_CTX *alias;
+    switch (mode) {
+    case 1:
+        alias = ctx;
+        break;
+    default:
+        alias = ctx;
+        break;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_with_ternary_alias(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = flag ? ctx : ctx;
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_with_ambiguous_ternary(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = flag ? ctx : NULL;
+    EVP_PKEY_encrypt_init(alias);
+}
+
 void encrypt_after_loop_reassignment(EVP_PKEY_CTX *ctx, int flag) {
     EVP_PKEY_CTX *alias = ctx;
     while (flag) {
@@ -1321,6 +1362,9 @@ void caller(void) {
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
     encrypt_when_both_branches_alias(ctx, 1);
     encrypt_when_one_branch_aliases(ctx, 1);
+    encrypt_when_all_switch_paths_alias(ctx, 1);
+    encrypt_with_ternary_alias(ctx, 1);
+    encrypt_with_ambiguous_ternary(ctx, 1);
     encrypt_after_loop_reassignment(ctx, 1);
 }
 "#;
@@ -1330,10 +1374,16 @@ void caller(void) {
             .iter()
             .filter(|finding| finding.primitive == "RSA")
             .collect::<Vec<_>>();
-        assert_eq!(rsa_findings.len(), 1);
-        assert!(rsa_findings[0]
-            .snippet
-            .contains("encrypt_when_both_branches_alias"));
+        assert_eq!(rsa_findings.len(), 3);
+        assert!(rsa_findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_when_both_branches_alias")));
+        assert!(rsa_findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_when_all_switch_paths_alias")));
+        assert!(rsa_findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_with_ternary_alias")));
     }
 
     #[test]
