@@ -169,13 +169,16 @@ fn collect_functions(
     if node.kind() == "function_definition" {
         if let Some(name) = function_name(node, source) {
             let mut context = CContext::from_source(file, node_text(node, source));
+            let rsa_context = context.rsa;
+            let ecdh_context = context.ecdh;
+            let ecdsa_context = context.ecdsa;
             collect_evp_contexts(
                 node,
                 source,
                 &mut context.evp_contexts,
-                context.rsa,
-                context.ecdh,
-                context.ecdsa,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
             );
             functions.insert(
                 name,
