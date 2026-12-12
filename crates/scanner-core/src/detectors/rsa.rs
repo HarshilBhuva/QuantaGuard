@@ -47,7 +47,10 @@ impl<'a> RsaVisitor<'a> {
     }
 
     fn is_rsa_binding(&self, name: &str) -> bool {
-        self.rsa_scopes.iter().rev().any(|scope| scope.contains(name))
+        self.rsa_scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(name))
     }
 
     fn is_rsa_expression(&self, expr: &Expr) -> bool {
@@ -122,15 +125,9 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
 
         // Resolve the receiver through let-bindings instead of relying on its
         // spelling. Unrelated sign/verify/encrypt calls remain unclassified.
-        if self.is_rsa_expression(&node.receiver)
-            && RSA_METHOD_MARKERS.contains(&method.as_str())
-        {
+        if self.is_rsa_expression(&node.receiver) && RSA_METHOD_MARKERS.contains(&method.as_str()) {
             let line = node_line(&Expr::MethodCall(node.clone()));
-            self.push(
-                line,
-                format!("{receiver}.{method}(..)"),
-                Confidence::Medium,
-            );
+            self.push(line, format!("{receiver}.{method}(..)"), Confidence::Medium);
         }
         visit::visit_expr_method_call(self, node);
     }
@@ -177,8 +174,12 @@ mod tests {
             .collect();
 
         assert_eq!(method_findings.len(), 2);
-        assert!(method_findings.iter().any(|finding| finding.snippet.starts_with("public_key.encrypt")));
-        assert!(method_findings.iter().any(|finding| finding.snippet.starts_with("private_key.decrypt")));
+        assert!(method_findings
+            .iter()
+            .any(|finding| finding.snippet.starts_with("public_key.encrypt")));
+        assert!(method_findings
+            .iter()
+            .any(|finding| finding.snippet.starts_with("private_key.decrypt")));
     }
 
     #[test]
