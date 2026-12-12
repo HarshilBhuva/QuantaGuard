@@ -177,7 +177,10 @@ mod tests {
             method_findings.len(),
             2,
             "detected method calls: {:?}",
-            method_findings.iter().map(|finding| &finding.snippet).collect::<Vec<_>>()
+            method_findings
+                .iter()
+                .map(|finding| &finding.snippet)
+                .collect::<Vec<_>>()
         );
         assert!(method_findings
             .iter()
