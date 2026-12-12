@@ -40,7 +40,10 @@ def test_rsa_key_transport_maps_to_ml_kem(mapper: MigrationMapper) -> None:
     result = mapper.map_finding(make_finding(snippet="public_key.encrypt(..)"))
     assert result.mapping_key == "RSA"
     assert result.category == "KEM"
+    assert result.operation == "key_transport"
     assert result.replacement == "ML-KEM-768"
+    assert result.protocol_considerations
+    assert result.compatibility_checks
 
 
 def test_rsa_signatures_map_to_ml_dsa(mapper: MigrationMapper) -> None:
@@ -62,7 +65,27 @@ def test_ecdh_recommends_hybrid_migration(mapper: MigrationMapper) -> None:
     result = mapper.map_finding(
         make_finding(primitive="ECDH", snippet="alice_secret.diffie_hellman(..)")
     )
+    assert result.operation == "key_agreement"
     assert result.replacement == "X25519+ML-KEM-768 (hybrid)"
+    assert any("standardized hybrid" in note for note in result.protocol_considerations)
+
+
+def test_mapping_requires_protocol_and_compatibility_guidance(tmp_path: Path) -> None:
+    path = tmp_path / "mapping.yaml"
+    path.write_text(
+        """
+RSA:
+  category: KEM
+  operation: key_transport
+  replacement: ML-KEM-768
+  notes: RSA key transport
+  protocol_considerations: []
+  compatibility_checks: []
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(MappingError, match="protocol_considerations"):
+        MigrationMapper.from_yaml(path)
 
 
 def test_unknown_primitive_fails_closed(mapper: MigrationMapper) -> None:
@@ -136,6 +159,9 @@ def test_markdown_report_distinguishes_rsa_encryption_and_signatures(
         ]
     )
     report = MarkdownReport.render(recommendations)
-    assert "| RSA | 1 | ML-KEM-768 |" in report
-    assert "| RSA-SIGN | 1 | ML-DSA-65 |" in report
+    assert "| RSA | key_transport | 1 | ML-KEM-768 |" in report
+    assert "| RSA-SIGN | signature | 1 | ML-DSA-65 |" in report
+    assert "Protocol considerations" in report
+    assert "Compatibility checks" in report
+    assert "scanner does not infer the enclosing protocol" in report
     assert "review annotations only" in report
