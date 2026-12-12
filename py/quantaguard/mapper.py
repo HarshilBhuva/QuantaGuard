@@ -40,7 +40,7 @@ class MigrationMapper:
         self._mappings = {key.upper(): value for key, value in mappings.items()}
 
     @classmethod
-    def from_yaml(cls, path: Path) -> "MigrationMapper":
+    def from_yaml(cls, path: Path) -> MigrationMapper:
         try:
             payload: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
