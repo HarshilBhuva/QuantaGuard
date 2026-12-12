@@ -608,7 +608,7 @@ fn collect_evp_contexts(
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
-    function_summaries: &HashMap<String, KeyFamily>,
+    function_summaries: &HashMap<String, HelperReturnSummary>,
 ) {
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
@@ -623,18 +623,24 @@ fn collect_evp_contexts(
                     contexts.insert(variable, family);
                 } else if value.kind() == "identifier" {
                     let alias = node_text(value, source).trim().to_ascii_lowercase();
-                    if let Some(family) = contexts
-                        .get(&alias)
-                        .copied()
-                        .or_else(|| function_summaries.get(&alias).copied())
-                    {
+                    let family = contexts.get(&alias).copied().or_else(|| {
+                        match function_summaries.get(&alias).copied() {
+                            Some(HelperReturnSummary::Family(family)) => Some(family),
+                            Some(HelperReturnSummary::Parameter(_)) | None => None,
+                        }
+                    });
+                    if let Some(family) = family {
                         contexts.insert(variable, family);
                     }
                 } else if value.kind() == "call_expression" {
                     if let Some(function) = value.child_by_field_name("function") {
                         let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                        if let Some(family) = function_summaries.get(&helper).copied() {
-                            contexts.insert(variable, family);
+                        if let Some(summary) = function_summaries.get(&helper).copied() {
+                            if let Some(family) =
+                                resolve_helper_return(summary, value, source, contexts)
+                            {
+                                contexts.insert(variable, family);
+                            }
                         }
                     }
                 }
@@ -661,7 +667,7 @@ fn collect_function_summaries(
     root: Node<'_>,
     source: &str,
     known_summaries: &HashMap<String, HelperReturnSummary>,
-) -> HashMap<String, KeyFamily> {
+) -> HashMap<String, HelperReturnSummary> {
     let mut summaries = HashMap::new();
     collect_function_summaries_recursive(root, source, known_summaries, &mut summaries);
     summaries
