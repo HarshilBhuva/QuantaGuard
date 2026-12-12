@@ -270,6 +270,38 @@ mod tests {
     }
 
     #[test]
+    fn signature_methods_are_classified_separately_from_key_transport() {
+        let source = r#"
+            use rsa::pss;
+
+            fn example() {
+                let signing_key =
+                    pss::SigningKey::<Sha256>::try_generate_from_rng(&mut rng).unwrap();
+                signing_key.sign_with_rng(&mut rng, message);
+
+                let verifying_key = pss::VerifyingKey::<Sha256>::new(public_key);
+                verifying_key.verify(message, signature);
+            }
+        "#;
+
+        let findings = scan_rust_source("rsa_signatures.rs", source).unwrap();
+        let signature_findings: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.primitive == "RSA-SIGN")
+            .collect();
+
+        assert_eq!(signature_findings.len(), 4);
+        assert_eq!(
+            signature_findings
+                .iter()
+                .filter(|finding| finding.confidence == Confidence::Medium)
+                .count(),
+            2
+        );
+        assert!(findings.iter().all(|finding| finding.primitive != "RSA"));
+    }
+
+    #[test]
     fn ignores_unrelated_methods_and_unbound_receivers() {
         let source = r#"
             fn example() {
