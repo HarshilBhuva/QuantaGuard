@@ -9,6 +9,12 @@ enum KeyFamily {
     Dh,
 }
 
+#[derive(Clone, Copy)]
+struct ContextBinding {
+    offset: usize,
+    family: Option<KeyFamily>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ParameterOperation {
     Encrypt,
@@ -27,10 +33,41 @@ struct FunctionSummaries {
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
 }
 
-#[derive(Clone, Copy)]
-struct ContextBinding {
-    offset: usize,
-    family: Option<KeyFamily>,
+#[derive(Clone)]
+struct CContext {
+    rsa: bool,
+    ecdh: bool,
+    ecdsa: bool,
+    evp_contexts: HashMap<String, Vec<ContextBinding>>,
+}
+
+impl CContext {
+    fn from_source(file: &str, source: &str) -> Self {
+        let normalized = compact(source).to_ascii_lowercase();
+        let path = file.to_ascii_lowercase();
+        Self {
+            rsa: path.contains("rsa")
+                || normalized.contains("evp_pkey_rsa")
+                || normalized.contains("rsa_generate")
+                || normalized.contains("rsa_public_encrypt"),
+            ecdh: path.contains("ecdh")
+                || normalized.contains("ecdh_compute_key")
+                || (normalized.contains("evp_pkey_derive")
+                    && (normalized.contains("evp_pkey_ec")
+                        || normalized.contains("\"ec\"")
+                        || normalized.contains("ecdh"))),
+            ecdsa: normalized.contains("ecdsa_sign")
+                || normalized.contains("ecdsa_verify")
+                || normalized.contains("ecdsa_do_sign")
+                || normalized.contains("ecdsa_do_verify")
+                || (normalized.contains("evp_pkey_ec")
+                    && (normalized.contains("evpdigestsign")
+                        || normalized.contains("evpdigestverify")
+                        || normalized.contains("evp_pkey_sign")
+                        || normalized.contains("evp_pkey_verify"))),
+            evp_contexts: HashMap::new(),
+        }
+    }
 }
 
 struct ContextResolver<'a> {
@@ -99,6 +136,599 @@ fn context_family_at(
         .filter(|binding| binding.offset <= byte_offset)
         .max_by_key(|binding| binding.offset)?
         .family
+}
+
+pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
+    scan_file_with_project_summaries(file, source, &HashMap::new(), &HashMap::new())
+}
+
+/// Scan a set of C translation units with summaries from uniquely classified
+/// helper definitions. Conflicting helper names are excluded rather than guessed.
+pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
+    let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
+
+    loop {
+        let known_summaries = project_summaries
+            .iter()
+            .filter_map(|(name, family)| family.map(|family| (name.clone(), family)))
+            .collect::<HashMap<_, _>>();
+        let mut changed = false;
+
+        for (_, source) in files {
+            let tree = parse_c(source)?;
+            for (name, family) in
+                collect_function_summaries(tree.root_node(), source, &known_summaries)
+            {
+                match project_summaries.get(&name).copied() {
+                    Some(Some(existing)) if existing != family => {
+                        project_summaries.insert(name, None);
+                        changed = true;
+                    }
+                    Some(Some(_)) | Some(None) => {}
+                    None => {
+                        project_summaries.insert(name, Some(family));
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    let project_summaries = project_summaries
+        .into_iter()
+        .filter_map(|(name, family)| family.map(|family| (name, family)))
+        .collect::<HashMap<_, _>>();
+    let mut project_parameter_summaries: HashMap<String, Option<Vec<ParameterUse>>> =
+        HashMap::new();
+
+    for (_, source) in files {
+        let tree = parse_c(source)?;
+        for (name, uses) in collect_parameter_summaries(tree.root_node(), source) {
+            match project_parameter_summaries.get(&name) {
+                Some(Some(existing)) if *existing != uses => {
+                    project_parameter_summaries.insert(name, None);
+                }
+                Some(Some(_)) | Some(None) => {}
+                None => {
+                    project_parameter_summaries.insert(name, Some(uses));
+                }
+            }
+        }
+    }
+
+    let project_parameter_summaries = project_parameter_summaries
+        .into_iter()
+        .filter_map(|(name, uses)| uses.map(|uses| (name, uses)))
+        .collect::<HashMap<_, _>>();
+
+    files
+        .iter()
+        .map(|(file, source)| {
+            scan_file_with_project_summaries(
+                file,
+                source,
+                &project_summaries,
+                &project_parameter_summaries,
+            )
+        })
+        .collect()
+}
+
+fn parse_c(source: &str) -> anyhow::Result<tree_sitter::Tree> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_c::language())
+        .map_err(|error| anyhow::anyhow!("failed to load C grammar: {error}"))?;
+
+    parser
+        .parse(source, None)
+        .ok_or_else(|| anyhow::anyhow!("tree-sitter did not return a C syntax tree"))
+}
+
+fn scan_file_with_project_summaries(
+    file: &str,
+    source: &str,
+    project_summaries: &HashMap<String, KeyFamily>,
+    project_parameter_summaries: &HashMap<String, Vec<ParameterUse>>,
+) -> anyhow::Result<Vec<Finding>> {
+    let tree = parse_c(source)?;
+    let context = CContext::from_source(file, source);
+    let mut return_summaries = project_summaries.clone();
+    // Resolve same-file helper chains, with local definitions taking precedence.
+    loop {
+        let local_summaries =
+            collect_function_summaries(tree.root_node(), source, &return_summaries);
+        let mut changed = false;
+        for (name, family) in local_summaries {
+            if return_summaries.get(&name).copied() != Some(family) {
+                return_summaries.insert(name, family);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut parameter_summaries = project_parameter_summaries.clone();
+    parameter_summaries.extend(collect_parameter_summaries(tree.root_node(), source));
+    let function_summaries = FunctionSummaries {
+        return_families: return_summaries,
+        parameter_uses: parameter_summaries,
+    };
+    let mut findings = Vec::new();
+    let mut seen = HashSet::new();
+    visit_node(
+        tree.root_node(),
+        file,
+        source,
+        &context,
+        &function_summaries,
+        &mut findings,
+        &mut seen,
+    );
+
+    Ok(findings)
+}
+
+fn visit_node(
+    node: Node<'_>,
+    file: &str,
+    source: &str,
+    context: &CContext,
+    function_summaries: &FunctionSummaries,
+    findings: &mut Vec<Finding>,
+    seen: &mut HashSet<(usize, String)>,
+) {
+    let mut local_context = if node.kind() == "function_definition" {
+        CContext::from_source(file, node_text(node, source))
+    } else {
+        context.clone()
+    };
+
+    if node.kind() == "function_definition" {
+        let rsa_context = local_context.rsa;
+        let ecdh_context = local_context.ecdh;
+        let ecdsa_context = local_context.ecdsa;
+        collect_evp_contexts(
+            node,
+            source,
+            &mut local_context.evp_contexts,
+            rsa_context,
+            ecdh_context,
+            ecdsa_context,
+            &function_summaries.return_families,
+        );
+    }
+
+    if node.kind() == "call_expression" {
+        if let Some(function) = node.child_by_field_name("function") {
+            let function_name = compact(node_text(function, source)).to_ascii_lowercase();
+            let call_text = node_text(node, source).trim();
+            let normalized_call = compact(call_text).to_ascii_lowercase();
+            let first_argument = node
+                .child_by_field_name("arguments")
+                .and_then(|arguments| arguments.named_child(0))
+                .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
+                .unwrap_or_default();
+
+            if let Some((primitive, confidence)) = classify_call(
+                &function_name,
+                &normalized_call,
+                &first_argument,
+                &local_context,
+                node.start_byte(),
+            ) {
+                push_finding(file, node, call_text, primitive, confidence, findings, seen);
+            }
+
+            if let Some(uses) = function_summaries.parameter_uses.get(&function_name) {
+                if let Some(arguments) = node.child_by_field_name("arguments") {
+                    for parameter_use in uses {
+                        let family = arguments
+                            .named_child(parameter_use.parameter_index)
+                            .and_then(|argument| {
+                                context_family_for_argument(
+                                    argument,
+                                    source,
+                                    &local_context,
+                                    &function_summaries.return_families,
+                                    node.start_byte(),
+                                )
+                            });
+                        if let Some(primitive) =
+                            classify_parameter_operation(parameter_use.operation, family)
+                        {
+                            push_finding(
+                                file,
+                                node,
+                                call_text,
+                                primitive,
+                                Confidence::Medium,
+                                findings,
+                                seen,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            visit_node(
+                child,
+                file,
+                source,
+                &local_context,
+                function_summaries,
+                findings,
+                seen,
+            );
+        }
+    }
+}
+
+fn push_finding(
+    file: &str,
+    node: Node<'_>,
+    snippet: &str,
+    primitive: &'static str,
+    confidence: Confidence,
+    findings: &mut Vec<Finding>,
+    seen: &mut HashSet<(usize, String)>,
+) {
+    let line = node.start_position().row + 1;
+    let key = (line, primitive.to_string());
+    if seen.insert(key) {
+        findings.push(Finding {
+            file: file.to_string(),
+            line,
+            language: Language::C,
+            primitive: primitive.to_string(),
+            snippet: snippet.to_string(),
+            confidence,
+            detector: "c-openssl".to_string(),
+        });
+    }
+}
+
+fn context_family_for_argument(
+    argument: Node<'_>,
+    source: &str,
+    context: &CContext,
+    function_summaries: &HashMap<String, KeyFamily>,
+    byte_offset: usize,
+) -> Option<KeyFamily> {
+    match argument.kind() {
+        "identifier" => {
+            let name = node_text(argument, source).trim().to_ascii_lowercase();
+            context_family_at(&context.evp_contexts, &name, byte_offset)
+                .or_else(|| function_summaries.get(&name).copied())
+        }
+        "call_expression" => argument
+            .child_by_field_name("function")
+            .map(|function| compact(node_text(function, source)).to_ascii_lowercase())
+            .and_then(|name| function_summaries.get(&name).copied()),
+        _ => None,
+    }
+}
+
+fn classify_parameter_operation(
+    operation: ParameterOperation,
+    family: Option<KeyFamily>,
+) -> Option<&'static str> {
+    match (operation, family) {
+        (ParameterOperation::Encrypt, Some(KeyFamily::Rsa)) => Some("RSA"),
+        (ParameterOperation::Sign, Some(KeyFamily::Rsa)) => Some("RSA-SIGN"),
+        (ParameterOperation::Sign, Some(KeyFamily::Ec)) => Some("ECDSA"),
+        (ParameterOperation::Derive, Some(KeyFamily::Ec)) => Some("ECDH"),
+        _ => None,
+    }
+}
+
+fn collect_parameter_summaries(root: Node<'_>, source: &str) -> HashMap<String, Vec<ParameterUse>> {
+    let mut summaries = HashMap::new();
+    collect_parameter_summaries_recursive(root, source, &mut summaries);
+    summaries
+}
+
+fn collect_parameter_summaries_recursive(
+    node: Node<'_>,
+    source: &str,
+    summaries: &mut HashMap<String, Vec<ParameterUse>>,
+) {
+    if node.kind() == "function_definition" {
+        if let (Some(declarator), Some(body)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("body"),
+        ) {
+            if let Some(function_declarator) = find_node_kind(declarator, "function_declarator") {
+                if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
+                    if let Some(name) = find_identifier(name_node, source) {
+                        if let Some(parameters) =
+                            find_node_kind(function_declarator, "parameter_list")
+                        {
+                            let mut uses = Vec::new();
+                            let mut parameter_index = 0;
+                            for index in 0..parameters.named_child_count() {
+                                if let Some(parameter) = parameters.named_child(index) {
+                                    if parameter.kind() == "parameter_declaration" {
+                                        let parameter_type =
+                                            node_text(parameter, source).to_ascii_lowercase();
+                                        if parameter_type.contains("evp_pkey_ctx") {
+                                            if let Some(parameter_declarator) =
+                                                parameter.child_by_field_name("declarator")
+                                            {
+                                                if let Some(parameter_name) =
+                                                    find_identifier(parameter_declarator, source)
+                                                {
+                                                    collect_parameter_operations(
+                                                        body,
+                                                        source,
+                                                        &parameter_name,
+                                                        parameter_index,
+                                                        &mut uses,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        parameter_index += 1;
+                                    }
+                                }
+                            }
+                            uses.sort_by_key(|item| item.parameter_index);
+                            uses.dedup();
+                            if !uses.is_empty() {
+                                summaries.insert(name, uses);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_parameter_summaries_recursive(child, source, summaries);
+        }
+    }
+}
+
+fn collect_parameter_operations(
+    node: Node<'_>,
+    source: &str,
+    parameter_name: &str,
+    parameter_index: usize,
+    uses: &mut Vec<ParameterUse>,
+) {
+    let mut aliases = HashSet::from([parameter_name.to_string()]);
+    let mut context_variables = aliases.clone();
+    collect_parameter_operations_recursive(
+        node,
+        source,
+        parameter_index,
+        &mut aliases,
+        &mut context_variables,
+        uses,
+    );
+}
+
+fn collect_parameter_operations_recursive(
+    node: Node<'_>,
+    source: &str,
+    parameter_index: usize,
+    aliases: &mut HashSet<String>,
+    context_variables: &mut HashSet<String>,
+    uses: &mut Vec<ParameterUse>,
+) {
+    if node.kind() == "declaration"
+        && node_text(node, source)
+            .to_ascii_lowercase()
+            .contains("evp_pkey_ctx")
+    {
+        for index in 0..node.named_child_count() {
+            if let Some(child) = node.named_child(index) {
+                if child.kind().contains("declarator") {
+                    if let Some(variable) = find_identifier(child, source) {
+                        context_variables.insert(variable);
+                    }
+                }
+            }
+        }
+    }
+
+    if node.kind() == "init_declarator" {
+        if let (Some(declarator), Some(value)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("value"),
+        ) {
+            if let Some(variable) = find_identifier(declarator, source) {
+                let declaration = node
+                    .parent()
+                    .map(|parent| node_text(parent, source))
+                    .unwrap_or_else(|| node_text(node, source))
+                    .to_ascii_lowercase();
+                if declaration.contains("evp_pkey_ctx") {
+                    context_variables.insert(variable.clone());
+                    let aliases_parameter = value.kind() == "identifier"
+                        && aliases.contains(&node_text(value, source).trim().to_ascii_lowercase());
+                    if aliases_parameter {
+                        aliases.insert(variable);
+                    } else {
+                        aliases.remove(&variable);
+                    }
+                }
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    if context_variables.contains(&variable) {
+                        let aliases_parameter = right.kind() == "identifier"
+                            && aliases
+                                .contains(&node_text(right, source).trim().to_ascii_lowercase());
+                        if aliases_parameter {
+                            aliases.insert(variable);
+                        } else {
+                            aliases.remove(&variable);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if node.kind() == "call_expression" {
+        if let (Some(function), Some(arguments)) = (
+            node.child_by_field_name("function"),
+            node.child_by_field_name("arguments"),
+        ) {
+            let function_name = compact(node_text(function, source)).to_ascii_lowercase();
+            let first_argument = arguments
+                .named_child(0)
+                .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
+                .unwrap_or_default();
+            if aliases.contains(&first_argument) {
+                if let Some(operation) = parameter_operation_for_call(&function_name) {
+                    let use_summary = ParameterUse {
+                        parameter_index,
+                        operation,
+                    };
+                    if !uses.contains(&use_summary) {
+                        uses.push(use_summary);
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_parameter_operations_recursive(
+                child,
+                source,
+                parameter_index,
+                aliases,
+                context_variables,
+                uses,
+            );
+        }
+    }
+}
+
+fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
+    if matches!(
+        function,
+        "evp_pkey_encrypt_init"
+            | "evp_pkey_encrypt_init_ex"
+            | "evp_pkey_encrypt"
+            | "evp_pkey_decrypt_init"
+            | "evp_pkey_decrypt_init_ex"
+            | "evp_pkey_decrypt"
+            | "evp_pkey_keygen_init"
+            | "evp_pkey_generate"
+    ) {
+        return Some(ParameterOperation::Encrypt);
+    }
+
+    if matches!(
+        function,
+        "evp_pkey_sign_init"
+            | "evp_pkey_sign"
+            | "evp_pkey_verify_init"
+            | "evp_pkey_verify"
+            | "evp_digestsigninit"
+            | "evp_digestverifyinit"
+    ) {
+        return Some(ParameterOperation::Sign);
+    }
+
+    if matches!(
+        function,
+        "evp_pkey_derive_init" | "evp_pkey_derive_set_peer" | "evp_pkey_derive"
+    ) {
+        return Some(ParameterOperation::Derive);
+    }
+
+    None
+}
+
+fn collect_evp_contexts(
+    node: Node<'_>,
+    source: &str,
+    contexts: &mut HashMap<String, Vec<ContextBinding>>,
+    rsa_context: bool,
+    ecdh_context: bool,
+    ecdsa_context: bool,
+    function_summaries: &HashMap<String, KeyFamily>,
+) {
+    if node.kind() == "init_declarator" {
+        if let (Some(declarator), Some(value)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("value"),
+        ) {
+            if let Some(variable) = find_identifier(declarator, source) {
+                let family = ContextResolver {
+                    source,
+                    contexts,
+                    rsa_context,
+                    ecdh_context,
+                    ecdsa_context,
+                    function_summaries,
+                }
+                .family_for_value(value, node.start_byte());
+                insert_context_binding(contexts, variable, node.end_byte(), family);
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    let family = ContextResolver {
+                        source,
+                        contexts,
+                        rsa_context,
+                        ecdh_context,
+                        ecdsa_context,
+                        function_summaries,
+                    }
+                    .family_for_value(right, node.start_byte());
+                    insert_context_binding(contexts, variable, node.end_byte(), family);
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_evp_contexts(
+                child,
+                source,
+                contexts,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+                function_summaries,
+            );
+        }
+    }
 }
 
 fn collect_function_summaries(
