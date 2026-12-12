@@ -28,10 +28,8 @@ const RSA_METHOD_MARKERS: &[&str] = &[
 ];
 
 const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &[
-    "pkcs1v15::SigningKey::try_generate_from_rng",
-    "pss::SigningKey::try_generate_from_rng",
-    "pkcs1v15::SigningKey::new",
-    "pss::SigningKey::new",
+    "pkcs1v15::SigningKey",
+    "pss::SigningKey",
 ];
 const RSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "public_key", "to_public_key", "unwrap"];
 
@@ -144,6 +142,7 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
         if RSA_SIGNATURE_CALL_MARKERS
             .iter()
             .any(|marker| call_name.contains(&compact_tokens(marker)))
+            && (call_name.contains("try_generate_from_rng") || call_name.contains("::new"))
         {
             self.push_signature(line, call_name);
         } else if RSA_CALL_MARKERS
