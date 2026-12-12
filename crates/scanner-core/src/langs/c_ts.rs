@@ -395,6 +395,76 @@ fn returned_context_family(
     None
 }
 
+fn parameter_indices(function_declarator: Node<'_>, source: &str) -> HashMap<String, usize> {
+    let mut indices = HashMap::new();
+    if let Some(parameters) = function_declarator.child_by_field_name("parameters") {
+        for index in 0..parameters.named_child_count() {
+            if let Some(parameter) = parameters.named_child(index) {
+                if let Some(name) = find_identifier(parameter, source) {
+                    indices.insert(name, index);
+                }
+            }
+        }
+    }
+    indices
+}
+
+fn family_from_argument(argument: &str) -> Option<KeyFamily> {
+    let normalized = compact(argument).to_ascii_lowercase();
+    if normalized.contains("evp_pkey_rsa") || normalized.contains("\"rsa\"") {
+        return Some(KeyFamily::Rsa);
+    }
+    if normalized.contains("evp_pkey_ec") || normalized.contains("\"ec\"") {
+        return Some(KeyFamily::Ec);
+    }
+    if normalized.contains("evp_pkey_dh") || normalized.contains("\"dh\"") {
+        return Some(KeyFamily::Dh);
+    }
+    None
+}
+
+fn constructor_return_summary(
+    call: Node<'_>,
+    source: &str,
+    _context: &CContext,
+    parameter_indices: &HashMap<String, usize>,
+) -> Option<HelperReturnSummary> {
+    let function = call.child_by_field_name("function")?;
+    let name = compact(node_text(function, source)).to_ascii_lowercase();
+    let argument_index = match name.as_str() {
+        "evp_pkey_ctx_new_id" => 0,
+        "evp_pkey_ctx_new_from_name" => 1,
+        _ => return None,
+    };
+    let arguments = call.child_by_field_name("arguments")?;
+    let argument = arguments.named_child(argument_index)?;
+    let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+    if let Some(family) = family_from_argument(&expression) {
+        return Some(HelperReturnSummary::Family(family));
+    }
+    parameter_indices
+        .get(&expression)
+        .copied()
+        .map(HelperReturnSummary::Parameter)
+}
+
+fn resolve_helper_return(
+    summary: HelperReturnSummary,
+    call: Node<'_>,
+    source: &str,
+    contexts: &HashMap<String, KeyFamily>,
+) -> Option<KeyFamily> {
+    match summary {
+        HelperReturnSummary::Family(family) => Some(family),
+        HelperReturnSummary::Parameter(index) => {
+            let arguments = call.child_by_field_name("arguments")?;
+            let argument = arguments.named_child(index)?;
+            let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+            family_from_argument(&expression).or_else(|| contexts.get(&expression).copied())
+        }
+    }
+}
+
 fn find_node_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
     if node.kind() == kind {
         return Some(node);
@@ -777,6 +847,48 @@ void perform_operation(void) {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn resolves_parameterized_local_evp_context_helper() {
+        let source = r#"
+EVP_PKEY_CTX *make_context(int key_type) {
+    return EVP_PKEY_CTX_new_id(key_type, NULL);
+}
+
+void perform_operation(void) {
+    EVP_PKEY_CTX *rsa_ctx = make_context(EVP_PKEY_RSA);
+    EVP_PKEY_encrypt_init(rsa_ctx);
+    EVP_PKEY_CTX *ec_ctx = make_context(EVP_PKEY_EC);
+    EVP_PKEY_derive_init(ec_ctx);
+}
+"#;
+
+        let findings = scan_file("parameterized_helper.c", source).unwrap();
+        assert!(findings.iter().any(|finding| finding.primitive == "RSA"));
+        assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
+    }
+
+    #[test]
+    fn resolves_parameterized_evp_context_helper_across_files() {
+        let helper = r#"
+EVP_PKEY_CTX *make_context(int key_type) {
+    return EVP_PKEY_CTX_new_id(key_type, NULL);
+}
+"#;
+        let caller = r#"
+void perform_operation(void) {
+    EVP_PKEY_CTX *rsa_ctx = make_context(EVP_PKEY_RSA);
+    EVP_PKEY_encrypt_init(rsa_ctx);
+}
+"#;
+        let files = vec![
+            ("crypto_helpers.c".to_string(), helper.to_string()),
+            ("consumer.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert!(findings[1].iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
