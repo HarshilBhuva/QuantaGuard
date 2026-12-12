@@ -713,7 +713,7 @@ fn classify_call(
     ) {
         return match family {
             Some(KeyFamily::Ec) => Some(("ECDH", Confidence::Medium)),
-            Some(KeyFamily::Dh) => None,
+            Some(KeyFamily::Dh | KeyFamily::Ambiguous) => None,
             _ if context.ecdh => Some(("ECDH", Confidence::Medium)),
             _ => None,
         };
