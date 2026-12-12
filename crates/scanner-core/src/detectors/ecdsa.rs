@@ -20,6 +20,9 @@ pub struct EcdsaVisitor<'a> {
     findings: Vec<Finding>,
     signing_scopes: Vec<HashSet<String>>,
     verifying_scopes: Vec<HashSet<String>>,
+    /// Generic SigningKey/VerifyingKey names are shared by Schnorr and EdDSA.
+    /// Only classify them when the source context identifies an ECDSA API.
+    ecdsa_context: bool,
 }
 
 impl<'a> EcdsaVisitor<'a> {
@@ -29,6 +32,7 @@ impl<'a> EcdsaVisitor<'a> {
             findings: Vec::new(),
             signing_scopes: vec![HashSet::new()],
             verifying_scopes: vec![HashSet::new()],
+            ecdsa_context: file.to_ascii_lowercase().contains("ecdsa"),
         }
     }
 
@@ -100,6 +104,14 @@ impl<'a> EcdsaVisitor<'a> {
 }
 
 impl<'a, 'ast> Visit<'ast> for EcdsaVisitor<'a> {
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        let import = node.to_token_stream().to_string().to_ascii_lowercase();
+        if import.contains("ecdsa") {
+            self.ecdsa_context = true;
+        }
+        visit::visit_item_use(self, node);
+    }
+
     fn visit_block(&mut self, node: &'ast Block) {
         self.signing_scopes.push(HashSet::new());
         self.verifying_scopes.push(HashSet::new());
@@ -115,7 +127,8 @@ impl<'a, 'ast> Visit<'ast> for EcdsaVisitor<'a> {
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         let name = compact_tokens(&node.func.to_token_stream().to_string());
-        if ECDSA_SIGNING_CALL_MARKERS
+        if self.ecdsa_context
+            && ECDSA_SIGNING_CALL_MARKERS
             .iter()
             .chain(ECDSA_VERIFYING_CALL_MARKERS.iter())
             .any(|marker| name.contains(&compact_tokens(marker)))
@@ -128,13 +141,15 @@ impl<'a, 'ast> Visit<'ast> for EcdsaVisitor<'a> {
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         let receiver = node.receiver.to_token_stream().to_string();
         let method = node.method.to_string();
-        let is_signing_call = ECDSA_SIGN_METHODS.contains(&method.as_str())
+        let is_signing_call = self.ecdsa_context
+            && ECDSA_SIGN_METHODS.contains(&method.as_str())
             && self.is_key_expression(
                 &node.receiver,
                 ECDSA_SIGNING_CALL_MARKERS,
                 &self.signing_scopes,
             );
-        let is_verifying_call = ECDSA_VERIFY_METHODS.contains(&method.as_str())
+        let is_verifying_call = self.ecdsa_context
+            && ECDSA_VERIFY_METHODS.contains(&method.as_str())
             && self.is_key_expression(
                 &node.receiver,
                 ECDSA_VERIFYING_CALL_MARKERS,
@@ -176,6 +191,8 @@ mod tests {
     #[test]
     fn detects_sign_and_verify_on_bound_ecdsa_keys() {
         let source = r#"
+            use p256::ecdsa::{SigningKey, VerifyingKey};
+
             fn sign_and_verify() {
                 let signing_key = SigningKey::random(&mut rng);
                 let signature = signing_key.sign(message);
