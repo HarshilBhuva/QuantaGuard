@@ -155,7 +155,7 @@ impl ContextResolver<'_> {
                         self.ecdsa_context,
                     )
                 }
-            },
+            }
         }
     }
 
@@ -1616,11 +1616,10 @@ fn classify_call(
         .strip_prefix('*')
         .or_else(|| first_argument.trim().strip_prefix('&'))
         .map(str::trim);
-    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset)
-        .or_else(|| {
-            indirect_target.and_then(|target| {
-                context_family_at(&context.evp_contexts, target, byte_offset)
-            })
+    let family =
+        context_family_at(&context.evp_contexts, first_argument, byte_offset).or_else(|| {
+            indirect_target
+                .and_then(|target| context_family_at(&context.evp_contexts, target, byte_offset))
         });
     let has_context_binding =
         has_context_binding_at(&context.evp_contexts, first_argument, byte_offset)
