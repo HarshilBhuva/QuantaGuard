@@ -100,8 +100,7 @@ impl<'a> RsaVisitor<'a> {
                 let is_signature_key = RSA_SIGNATURE_CALL_MARKERS
                     .iter()
                     .any(|marker| call_name.contains(&compact_tokens(marker)))
-                    && (call_name.contains("try_generate_from_rng")
-                        || call_name.contains("::new"));
+                    && (call_name.contains("try_generate_from_rng") || call_name.contains("::new"));
                 is_signature_key
                     || RSA_CALL_MARKERS
                         .iter()
