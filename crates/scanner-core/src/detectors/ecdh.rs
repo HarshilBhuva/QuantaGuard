@@ -6,8 +6,14 @@ use syn::{Block, Expr, ExprCall, ExprMethodCall, Local, Pat};
 
 const ECDH_CALL_MARKERS: &[&str] = &[
     "EphemeralSecret::random",
+    "EphemeralSecret::random_from_rng",
+    "EphemeralSecret::new",
+    "EphemeralSecret::generate",
     "StaticSecret::random_from_rng",
+    "StaticSecret::random",
+    "StaticSecret::new",
     "x25519_dalek::x25519",
+    "x25519",
 ];
 const ECDH_METHOD_MARKERS: &[&str] = &["diffie_hellman"];
 const ECDH_ALIAS_METHODS: &[&str] = &["clone", "expect", "unwrap"];
@@ -161,6 +167,33 @@ mod tests {
         assert!(findings.iter().any(|finding| {
             finding.confidence == Confidence::Medium
                 && finding.snippet.starts_with("alice_secret.diffie_hellman")
+        }));
+    }
+
+    #[test]
+    fn detects_current_x25519_dalek_ephemeral_and_raw_x25519_apis() {
+        let source = r#"
+            use x25519_dalek::{EphemeralSecret, PublicKey};
+
+            fn exchange() {
+                let alice_secret = EphemeralSecret::random_from_rng(OsRng);
+                let bob_public = PublicKey::from(&bob_secret);
+                let shared = alice_secret.diffie_hellman(&bob_public);
+                let raw_shared = x25519(secret_bytes, public_bytes);
+            }
+        "#;
+
+        let findings = scan_rust_source("x25519_usage.rs", source).unwrap();
+        assert!(findings.iter().any(|finding| {
+            finding.confidence == Confidence::High
+                && finding.snippet.contains("EphemeralSecret::random_from_rng")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.confidence == Confidence::Medium
+                && finding.snippet.starts_with("alice_secret.diffie_hellman")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.confidence == Confidence::High && finding.snippet == "x25519"
         }));
     }
 

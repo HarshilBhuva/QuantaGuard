@@ -12,9 +12,22 @@ const RSA_CALL_MARKERS: &[&str] = &[
     "Rsa::generate",
     "Rsa::private_key_from_pem",
     "Rsa::public_key_from_pem",
+    // rsa 0.10 key-generation API
+    "PrivateKey::generate",
+    "PrivateKey::generate_from_rng",
+    "PrivateKey::new",
 ];
 
-const RSA_METHOD_MARKERS: &[&str] = &["encrypt", "decrypt", "sign", "verify"];
+const RSA_METHOD_MARKERS: &[&str] = &[
+    "encrypt",
+    "decrypt",
+    "oaep_encrypt",
+    "oaep_decrypt",
+    "sign",
+    "verify",
+];
+
+const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &["pkcs1v15::SigningKey", "pss::SigningKey"];
 const RSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "public_key", "to_public_key", "unwrap"];
 
 pub struct RsaVisitor<'a> {
@@ -42,6 +55,18 @@ impl<'a> RsaVisitor<'a> {
             primitive: "RSA".to_string(),
             snippet,
             confidence,
+            detector: "rsa".to_string(),
+        });
+    }
+
+    fn push_signature(&mut self, line: usize, snippet: String) {
+        self.findings.push(Finding {
+            file: self.file.to_string(),
+            line,
+            language: Language::Rust,
+            primitive: "RSA-SIGN".to_string(),
+            snippet,
+            confidence: Confidence::High,
             detector: "rsa".to_string(),
         });
     }
@@ -110,11 +135,17 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         let call_name = compact_tokens(&node.func.to_token_stream().to_string());
-        if RSA_CALL_MARKERS
+        let line = node_line(&Expr::Call(node.clone()));
+        if RSA_SIGNATURE_CALL_MARKERS
+            .iter()
+            .any(|marker| call_name.contains(&compact_tokens(marker)))
+            && (call_name.contains("try_generate_from_rng") || call_name.contains("::new"))
+        {
+            self.push_signature(line, call_name);
+        } else if RSA_CALL_MARKERS
             .iter()
             .any(|marker| call_name.contains(&compact_tokens(marker)))
         {
-            let line = node_line(&Expr::Call(node.clone()));
             self.push(line, call_name, Confidence::High);
         }
         visit::visit_expr_call(self, node);
@@ -189,6 +220,36 @@ mod tests {
         assert!(method_findings
             .iter()
             .any(|finding| finding.snippet.starts_with("private_key.decrypt")));
+    }
+
+    #[test]
+    fn detects_rsa_010_key_transport_and_signature_constructors() {
+        let source = r#"
+            use rsa::{Generate, PrivateKey, pss};
+
+            fn example() {
+                let private_key = PrivateKey::generate();
+                let public_key = private_key.to_public_key();
+                public_key.oaep_encrypt::<Sha256>(message);
+                private_key.oaep_decrypt::<Sha256>(ciphertext);
+                let signing_key =
+                    pss::SigningKey::<Sha256>::try_generate_from_rng(&mut rng).unwrap();
+            }
+        "#;
+
+        let findings = scan_rust_source("rsa_usage.rs", source).unwrap();
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA" && finding.snippet.contains("PrivateKey::generate")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA" && finding.snippet.contains("public_key.oaep_encrypt")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA" && finding.snippet.contains("private_key.oaep_decrypt")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA-SIGN" && finding.snippet.contains("pss::SigningKey")
+        }));
     }
 
     #[test]
