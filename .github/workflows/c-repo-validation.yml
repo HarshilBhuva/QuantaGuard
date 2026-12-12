@@ -1,0 +1,103 @@
+name: C Repository Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c-repository-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-openssl:
+    name: Scan pinned OpenSSL C source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out QuantaGuard
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build QuantaGuard scanner
+        run: cargo build --locked -p quantaguard-cli
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: py/pyproject.toml
+
+      - name: Install Python migration pipeline
+        run: python -m pip install -e "./py"
+
+      - name: Fetch pinned OpenSSL source
+        env:
+          OPENSSL_COMMIT: 170c90a991587f28dbe518709c9bd57876647099
+        run: |
+          TARGET="${RUNNER_TEMP}/openssl"
+          git clone --filter=blob:none --no-checkout https://github.com/openssl/openssl.git "$TARGET"
+          git -C "$TARGET" sparse-checkout init --cone
+          git -C "$TARGET" sparse-checkout set demos test
+          git -C "$TARGET" fetch --depth 1 origin "${OPENSSL_COMMIT}"
+          git -C "$TARGET" checkout --detach FETCH_HEAD
+          git -C "$TARGET" rev-parse HEAD
+
+      - name: Scan pinned OpenSSL C source
+        run: |
+          mkdir -p artifacts
+          cargo run --locked --bin quantaguard -- scan "${RUNNER_TEMP}/openssl" --out artifacts/findings.json
+          python - <<'PY'
+          import collections
+          import json
+
+          findings = json.load(open("artifacts/findings.json"))["findings"]
+          counts = collections.Counter(item["primitive"] for item in findings)
+          print(f"Total findings: {len(findings)}")
+          print(f"By primitive: {dict(counts)}")
+          assert findings, "No findings in pinned OpenSSL source"
+          assert counts["RSA"] > 0, "No RSA key-transport findings"
+          assert counts["RSA-SIGN"] > 0, "No RSA signature findings"
+          assert counts["ECDH"] > 0, "No ECDH findings"
+          assert counts["ECDSA"] > 0, "No ECDSA findings"
+          PY
+
+      - name: Generate migration report and advisory patch
+        run: |
+          quantaguard report --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --output artifacts/migration-report.md
+          quantaguard patch --findings artifacts/findings.json --mapping mappings/primitive_map.yaml --source-root "${RUNNER_TEMP}/openssl" --output artifacts/migration-advisory.patch
+          test -s artifacts/migration-report.md
+          test -s artifacts/migration-advisory.patch
+
+      - name: Validate generated evidence bundle
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          findings = json.loads(Path("artifacts/findings.json").read_text())
+          report = Path("artifacts/migration-report.md").read_text()
+          patch = Path("artifacts/migration-advisory.patch").read_text()
+          assert findings["findings"], "scanner output is empty"
+          assert "QuantaGuard PQC Migration Report" in report
+          assert "QuantaGuard migration review required." in patch
+          print(f"Validated {len(findings['findings'])} C findings.")
+          PY
+
+      - name: Upload C evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantaguard-c-phase-7-evidence
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
