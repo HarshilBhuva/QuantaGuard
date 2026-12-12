@@ -462,6 +462,160 @@ fn collect_parameter_operations_recursive(
     context_variables: &mut HashSet<String>,
     uses: &mut Vec<ParameterUse>,
 ) {
+    if node.kind() == "if_statement" || node.kind() == "conditional_expression" {
+        if let Some(condition) = node.child_by_field_name("condition") {
+            collect_parameter_operations_recursive(
+                condition,
+                source,
+                parameter_index,
+                aliases,
+                context_variables,
+                uses,
+            );
+        }
+
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let mut branch_aliases = Vec::new();
+        let mut branch_contexts = Vec::new();
+
+        if let Some(consequence) = node.child_by_field_name("consequence") {
+            let mut consequent_aliases = base_aliases.clone();
+            let mut consequent_contexts = base_context_variables.clone();
+            collect_parameter_operations_recursive(
+                consequence,
+                source,
+                parameter_index,
+                &mut consequent_aliases,
+                &mut consequent_contexts,
+                uses,
+            );
+            branch_aliases.push(consequent_aliases);
+            branch_contexts.push(consequent_contexts);
+        }
+
+        if let Some(alternative) = node.child_by_field_name("alternative") {
+            let mut alternative_aliases = base_aliases.clone();
+            let mut alternative_contexts = base_context_variables.clone();
+            collect_parameter_operations_recursive(
+                alternative,
+                source,
+                parameter_index,
+                &mut alternative_aliases,
+                &mut alternative_contexts,
+                uses,
+            );
+            branch_aliases.push(alternative_aliases);
+            branch_contexts.push(alternative_contexts);
+        } else {
+            branch_aliases.push(base_aliases);
+            branch_contexts.push(base_context_variables);
+        }
+
+        if !branch_aliases.is_empty() {
+            *aliases = intersect_states(&branch_aliases);
+            *context_variables = intersect_states(&branch_contexts);
+        }
+        return;
+    }
+
+    if matches!(
+        node.kind(),
+        "while_statement" | "for_statement" | "do_statement"
+    ) {
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let body = node.child_by_field_name("body");
+
+        for index in 0..node.child_count() {
+            if let Some(child) = node.child(index) {
+                if body.is_none_or(|body| body.id() != child.id()) {
+                    let mut condition_aliases = base_aliases.clone();
+                    let mut condition_contexts = base_context_variables.clone();
+                    collect_parameter_operations_recursive(
+                        child,
+                        source,
+                        parameter_index,
+                        &mut condition_aliases,
+                        &mut condition_contexts,
+                        uses,
+                    );
+                }
+            }
+        }
+
+        let mut body_aliases = base_aliases.clone();
+        let mut body_contexts = base_context_variables.clone();
+        if let Some(body) = body {
+            collect_parameter_operations_recursive(
+                body,
+                source,
+                parameter_index,
+                &mut body_aliases,
+                &mut body_contexts,
+                uses,
+            );
+        }
+        *aliases = intersect_states(&[base_aliases, body_aliases]);
+        *context_variables = intersect_states(&[base_context_variables, body_contexts]);
+        return;
+    }
+
+    if node.kind() == "switch_statement" {
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let body = node.child_by_field_name("body");
+        let mut branch_aliases = Vec::new();
+        let mut branch_contexts = Vec::new();
+        let mut has_default = false;
+
+        if let Some(body) = body {
+            for index in 0..body.named_child_count() {
+                if let Some(case_node) = body.named_child(index) {
+                    if case_node.kind() == "case_statement" {
+                        has_default |= node_text(case_node, source)
+                            .trim_start()
+                            .starts_with("default");
+                        let mut case_aliases = base_aliases.clone();
+                        let mut case_contexts = base_context_variables.clone();
+                        collect_parameter_operations_recursive(
+                            case_node,
+                            source,
+                            parameter_index,
+                            &mut case_aliases,
+                            &mut case_contexts,
+                            uses,
+                        );
+                        branch_aliases.push(case_aliases);
+                        branch_contexts.push(case_contexts);
+                    }
+                }
+            }
+
+            if branch_aliases.is_empty() {
+                let mut scan_aliases = base_aliases.clone();
+                let mut scan_contexts = base_context_variables.clone();
+                collect_parameter_operations_recursive(
+                    body,
+                    source,
+                    parameter_index,
+                    &mut scan_aliases,
+                    &mut scan_contexts,
+                    uses,
+                );
+            }
+        }
+
+        if !has_default {
+            branch_aliases.push(base_aliases);
+            branch_contexts.push(base_context_variables);
+        }
+        if !branch_aliases.is_empty() {
+            *aliases = intersect_states(&branch_aliases);
+            *context_variables = intersect_states(&branch_contexts);
+        }
+        return;
+    }
     if node.kind() == "declaration"
         && node_text(node, source)
             .to_ascii_lowercase()
@@ -561,6 +715,17 @@ fn collect_parameter_operations_recursive(
             );
         }
     }
+}
+
+fn intersect_states(states: &[HashSet<String>]) -> HashSet<String> {
+    let Some(first) = states.first() else {
+        return HashSet::new();
+    };
+    first
+        .iter()
+        .filter(|value| states.iter().all(|state| state.contains(*value)))
+        .cloned()
+        .collect()
 }
 
 fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
