@@ -1,0 +1,26 @@
+name: Cargo Lockfile Export
+
+on:
+  push:
+    branches:
+      - 'feat/pqc-benchmark-harness'
+
+permissions:
+  contents: read
+
+jobs:
+  export-lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate resolved lockfile
+        run: cargo generate-lockfile
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantaguard-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
