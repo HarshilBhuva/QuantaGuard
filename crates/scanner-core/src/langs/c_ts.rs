@@ -20,7 +20,10 @@ impl CContext {
                 || normalized.contains("rsa_public_encrypt"),
             ecdh: path.contains("ecdh")
                 || normalized.contains("ecdh_compute_key")
-                || normalized.contains("evp_pkey_derive"),
+                || (normalized.contains("evp_pkey_derive")
+                    && (normalized.contains("evp_pkey_ec")
+                        || normalized.contains("\"ec\"")
+                        || normalized.contains("ecdh"))),
             ecdsa: normalized.contains("ecdsa_sign")
                 || normalized.contains("ecdsa_verify")
                 || normalized.contains("ecdsa_do_sign")
@@ -309,6 +312,12 @@ void exchange(void) {
 
 void unrelated(void) {
     EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NULL);
+}
+
+void finite_field_dh(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
 }
 "#;
 
