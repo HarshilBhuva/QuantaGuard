@@ -27,12 +27,18 @@ struct FunctionSummaries {
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
 }
 
+#[derive(Clone, Copy)]
+struct ContextBinding {
+    offset: usize,
+    family: Option<KeyFamily>,
+}
+
 #[derive(Clone)]
 struct CContext {
     rsa: bool,
     ecdh: bool,
     ecdsa: bool,
-    evp_contexts: HashMap<String, KeyFamily>,
+    evp_contexts: HashMap<String, Vec<ContextBinding>>,
 }
 
 impl CContext {
@@ -246,6 +252,7 @@ fn visit_node(
                 &normalized_call,
                 &first_argument,
                 &local_context,
+                node.start_byte(),
             ) {
                 push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
@@ -261,6 +268,7 @@ fn visit_node(
                                     source,
                                     &local_context,
                                     &function_summaries.return_families,
+                                    node.start_byte(),
                                 )
                             });
                         if let Some(primitive) =
@@ -326,14 +334,12 @@ fn context_family_for_argument(
     source: &str,
     context: &CContext,
     function_summaries: &HashMap<String, KeyFamily>,
+    byte_offset: usize,
 ) -> Option<KeyFamily> {
     match argument.kind() {
         "identifier" => {
             let name = node_text(argument, source).trim().to_ascii_lowercase();
-            context
-                .evp_contexts
-                .get(&name)
-                .copied()
+            context_family_at(&context.evp_contexts, &name, byte_offset)
                 .or_else(|| function_summaries.get(&name).copied())
         }
         "call_expression" => argument
@@ -594,7 +600,7 @@ fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
 fn collect_evp_contexts(
     node: Node<'_>,
     source: &str,
-    contexts: &mut HashMap<String, KeyFamily>,
+    contexts: &mut HashMap<String, Vec<ContextBinding>>,
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
@@ -606,27 +612,39 @@ fn collect_evp_contexts(
             node.child_by_field_name("value"),
         ) {
             if let Some(variable) = find_identifier(declarator, source) {
-                let initializer = compact(node_text(value, source)).to_ascii_lowercase();
-                if let Some(family) =
-                    family_from_initializer(&initializer, rsa_context, ecdh_context, ecdsa_context)
-                {
-                    contexts.insert(variable, family);
-                } else if value.kind() == "identifier" {
-                    let alias = node_text(value, source).trim().to_ascii_lowercase();
-                    if let Some(family) = contexts
-                        .get(&alias)
-                        .copied()
-                        .or_else(|| function_summaries.get(&alias).copied())
-                    {
-                        contexts.insert(variable, family);
-                    }
-                } else if value.kind() == "call_expression" {
-                    if let Some(function) = value.child_by_field_name("function") {
-                        let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                        if let Some(family) = function_summaries.get(&helper).copied() {
-                            contexts.insert(variable, family);
-                        }
-                    }
+                let family = family_for_value(
+                    value,
+                    source,
+                    contexts,
+                    rsa_context,
+                    ecdh_context,
+                    ecdsa_context,
+                    function_summaries,
+                    node.start_byte(),
+                );
+                insert_context_binding(contexts, variable, node.end_byte(), family);
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    let family = family_for_value(
+                        right,
+                        source,
+                        contexts,
+                        rsa_context,
+                        ecdh_context,
+                        ecdsa_context,
+                        function_summaries,
+                        node.start_byte(),
+                    );
+                    insert_context_binding(contexts, variable, node.end_byte(), family);
                 }
             }
         }
@@ -645,6 +663,70 @@ fn collect_evp_contexts(
             );
         }
     }
+}
+
+fn family_for_value(
+    value: Node<'_>,
+    source: &str,
+    contexts: &HashMap<String, Vec<ContextBinding>>,
+    rsa_context: bool,
+    ecdh_context: bool,
+    ecdsa_context: bool,
+    function_summaries: &HashMap<String, KeyFamily>,
+    byte_offset: usize,
+) -> Option<KeyFamily> {
+    match value.kind() {
+        "identifier" => {
+            let name = node_text(value, source).trim().to_ascii_lowercase();
+            context_family_at(contexts, &name, byte_offset)
+                .or_else(|| function_summaries.get(&name).copied())
+        }
+        "call_expression" => {
+            if let Some(family) = family_from_initializer(
+                &compact(node_text(value, source)).to_ascii_lowercase(),
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+            ) {
+                return Some(family);
+            }
+            value
+                .child_by_field_name("function")
+                .map(|function| compact(node_text(function, source)).to_ascii_lowercase())
+                .and_then(|name| function_summaries.get(&name).copied())
+        }
+        _ => family_from_initializer(
+            &compact(node_text(value, source)).to_ascii_lowercase(),
+            rsa_context,
+            ecdh_context,
+            ecdsa_context,
+        ),
+    }
+}
+
+fn insert_context_binding(
+    contexts: &mut HashMap<String, Vec<ContextBinding>>,
+    variable: String,
+    offset: usize,
+    family: Option<KeyFamily>,
+) {
+    contexts
+        .entry(variable)
+        .or_default()
+        .push(ContextBinding { offset, family });
+}
+
+fn context_family_at(
+    contexts: &HashMap<String, Vec<ContextBinding>>,
+    variable: &str,
+    byte_offset: usize,
+) -> Option<KeyFamily> {
+    contexts
+        .get(variable)?
+        .iter()
+        .rev()
+        .find(|binding| binding.offset <= byte_offset)?
+        .family
 }
 
 fn collect_function_summaries(
@@ -792,6 +874,7 @@ fn classify_call(
     call: &str,
     first_argument: &str,
     context: &CContext,
+    byte_offset: usize,
 ) -> Option<(&'static str, Confidence)> {
     // Low-level RSA key creation, key generation, and encryption/decryption.
     if matches!(
@@ -825,7 +908,7 @@ fn classify_call(
         return Some(("ECDSA", Confidence::High));
     }
 
-    let family = context.evp_contexts.get(first_argument).copied();
+    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
 
     // EVP key-context constructors establish the family for later operations;
     // creating the context alone is not reported as a cryptographic operation.
@@ -947,6 +1030,75 @@ void crypto_operations(void) {
         assert!(findings
             .iter()
             .all(|finding| finding.language == Language::C));
+    }
+
+    #[test]
+    fn tracks_evp_contexts_initialized_by_assignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx;
+    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("assignment_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn tracks_evp_context_family_across_reassignment_in_source_order() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_derive_init(ctx);
+}
+"#;
+
+        let findings = scan_file("reassigned_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_evp_context_family_after_unknown_reassignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+    ctx = get_unclassified_context();
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("unknown_reassignment.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
     }
 
     #[test]
