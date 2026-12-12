@@ -112,6 +112,16 @@ impl ContextResolver<'_> {
                     }
                 })
             }
+            "pointer_expression" => {
+                let expression = compact(node_text(value, self.source));
+                if expression.starts_with('&') || expression.starts_with('*') {
+                    value
+                        .named_child(0)
+                        .and_then(|target| self.family_for_value(target, byte_offset))
+                } else {
+                    None
+                }
+            }
             "field_expression" => {
                 let key = context_expression_key(value, self.source)?;
                 context_family_at(self.contexts, &key, byte_offset)
@@ -130,12 +140,22 @@ impl ContextResolver<'_> {
                 let summary = self.function_summaries.get(&helper).copied()?;
                 self.resolve_helper_summary(summary, value, byte_offset)
             }
-            _ => family_from_initializer(
-                &compact(node_text(value, self.source)).to_ascii_lowercase(),
-                self.rsa_context,
-                self.ecdh_context,
-                self.ecdsa_context,
-            ),
+            _ => {
+                let expression = compact(node_text(value, self.source));
+                if expression.starts_with('&') || expression.starts_with('*') {
+                    value
+                        .named_child(0)
+                        .filter(|target| target.kind() == "identifier")
+                        .and_then(|target| self.family_for_value(target, byte_offset))
+                } else {
+                    family_from_initializer(
+                        &expression.to_ascii_lowercase(),
+                        self.rsa_context,
+                        self.ecdh_context,
+                        self.ecdsa_context,
+                    )
+                }
+            },
         }
     }
 
@@ -1591,9 +1611,22 @@ fn classify_call(
         return Some(("ECDSA", Confidence::High));
     }
 
-    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
+    let indirect_target = first_argument
+        .trim()
+        .strip_prefix('*')
+        .or_else(|| first_argument.trim().strip_prefix('&'))
+        .map(str::trim);
+    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset)
+        .or_else(|| {
+            indirect_target.and_then(|target| {
+                context_family_at(&context.evp_contexts, target, byte_offset)
+            })
+        });
     let has_context_binding =
-        has_context_binding_at(&context.evp_contexts, first_argument, byte_offset);
+        has_context_binding_at(&context.evp_contexts, first_argument, byte_offset)
+            || indirect_target.is_some_and(|target| {
+                has_context_binding_at(&context.evp_contexts, target, byte_offset)
+            });
 
     // EVP key-context constructors establish the family for later operations;
     // creating the context alone is not reported as a cryptographic operation.
@@ -1838,6 +1871,41 @@ void caller(void) {
 "#;
 
         let findings = scan_file("function_pointer_reassigned.c", source).unwrap();
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
+    }
+
+    #[test]
+    fn resolves_single_level_address_and_dereference_context_aliases() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX **ctx_pointer = &ctx;
+    EVP_PKEY_encrypt_init(*ctx_pointer);
+}
+"#;
+
+        let findings = scan_file("indirect_context_alias.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_indirect_context_alias_after_unknown_reassignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX **ctx_pointer = &ctx;
+    ctx_pointer = get_context_pointer();
+    EVP_PKEY_encrypt_init(*ctx_pointer);
+}
+"#;
+
+        let findings = scan_file("indirect_context_reassigned.c", source).unwrap();
         assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
