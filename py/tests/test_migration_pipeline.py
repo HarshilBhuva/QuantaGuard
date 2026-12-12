@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from quantaguard.mapper import MappingError, MigrationMapper
 from quantaguard.models import Finding, FindingFormatError, load_findings
 from quantaguard.patchgen import PatchGenerationError, PatchGenerator
 from quantaguard.report import MarkdownReport
-
-import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
