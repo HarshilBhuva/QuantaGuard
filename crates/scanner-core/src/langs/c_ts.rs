@@ -112,6 +112,16 @@ impl ContextResolver<'_> {
                     }
                 })
             }
+            "pointer_expression" => {
+                let expression = compact(node_text(value, self.source));
+                if expression.starts_with('&') || expression.starts_with('*') {
+                    value
+                        .named_child(0)
+                        .and_then(|target| self.family_for_value(target, byte_offset))
+                } else {
+                    None
+                }
+            }
             "call_expression" => {
                 if let Some(family) = family_from_initializer(
                     &compact(node_text(value, self.source)).to_ascii_lowercase(),
@@ -1664,6 +1674,41 @@ fn compact(value: &str) -> String {
 mod tests {
     use super::scan_file;
     use crate::finding::{Confidence, Language};
+
+    #[test]
+    fn resolves_single_level_address_and_dereference_context_aliases() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX **ctx_pointer = &ctx;
+    EVP_PKEY_encrypt_init(*ctx_pointer);
+}
+"#;
+
+        let findings = scan_file("indirect_context_alias.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_indirect_context_alias_after_unknown_reassignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX **ctx_pointer = &ctx;
+    ctx_pointer = get_context_pointer();
+    EVP_PKEY_encrypt_init(*ctx_pointer);
+}
+"#;
+
+        let findings = scan_file("indirect_context_reassigned.c", source).unwrap();
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
+    }
 
     #[test]
     fn detects_legacy_openssl_rsa_ecdh_and_ecdsa_calls() {
