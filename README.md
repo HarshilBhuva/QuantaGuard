@@ -17,7 +17,7 @@ and preparing reviewable migration guidance.
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
 | Python source detector | Implemented | Tree-sitter AST detection with import-aware, function-scoped context for RSA, ECDH/X25519, and ECDSA APIs |
-| C source detector | Implemented | Tree-sitter AST detection with local EVP_PKEY_CTX family tracking for RSA, ECDH, and ECDSA |
+| C source detector | Implemented | Tree-sitter AST detection with local EVP context tracking, helper returns/parameters, aliases, and parameterized RSA/EC/DH selectors |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
@@ -103,7 +103,7 @@ The Phase 7 workflow scans the `demos/` and `test/` trees from this pinned upstr
 |---|---|
 | openssl/openssl | `170c90a991587f28dbe518709c9bd57876647099` |
 
-The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-signature, 23 ECDH, and 13 ECDSA findings. The scanner tracks local `EVP_PKEY_CTX` variables and simple aliases, distinguishes EC from finite-field DH, and no longer reports context construction alone as a cryptographic operation. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; findings still require human review.
+The pinned data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-signature, 23 ECDH, and 13 ECDSA findings. The scanner tracks local `EVP_PKEY_CTX` variables, same-/cross-file helper returns, direct helper parameters, simple aliases, and parameterized RSA/EC/DH constructor selectors. It distinguishes EC from finite-field DH and no longer reports context construction alone as a cryptographic operation. The pinned OpenSSL snapshot does not exercise parameterized helper-return selectors; those paths are covered by focused unit tests. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings still require human review.
 
 ## Roadmap
 
@@ -118,4 +118,7 @@ The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-sign
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
 10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
 11. **Complete:** per-primitive protocol considerations and compatibility gates for KEM, signature, and hybrid key-agreement migrations.
-12. **Next:** interprocedural alias/type-flow analysis across helper functions and files.
+12. **Complete:** same-file, cross-file, and transitive EVP helper-return summaries, with conflicting helper names excluded.
+13. **Complete:** direct helper-parameter propagation and local context-alias tracking, with conflicting call-site families failing closed.
+14. **Complete:** parameterized `EVP_PKEY_CTX_new_id` and `EVP_PKEY_CTX_new_from_name` helper returns, including selector forwarding through wrapper helpers.
+15. **Next:** broader pointer/struct alias analysis, indirect calls, and control-flow-aware cross-file data-flow.
