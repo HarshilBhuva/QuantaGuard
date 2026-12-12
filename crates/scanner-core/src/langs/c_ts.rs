@@ -1402,12 +1402,12 @@ void perform_operation(void) {
     fn rejects_conflicting_parameterized_helper_summaries() {
         let rsa_helper = r#"
 EVP_PKEY_CTX *make_context(int key_type) {
-    return EVP_PKEY_CTX_new_id(key_type, NULL);
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
 }
 "#;
         let ec_helper = r#"
-EVP_PKEY_CTX *make_context(const char *algorithm) {
-    return EVP_PKEY_CTX_new_from_name(NULL, algorithm, NULL);
+EVP_PKEY_CTX *make_context(int key_type) {
+    return EVP_PKEY_CTX_new_id(key_type, NULL);
 }
 "#;
         let caller = r#"
