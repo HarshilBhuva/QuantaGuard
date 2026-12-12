@@ -57,6 +57,7 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
         .ok_or_else(|| anyhow::anyhow!("tree-sitter did not return a C syntax tree"))?;
 
     let context = CContext::from_source(file, source);
+    let function_summaries = collect_function_summaries(tree.root_node(), source);
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
     visit_node(
@@ -64,6 +65,7 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
         file,
         source,
         &context,
+        &function_summaries,
         &mut findings,
         &mut seen,
     );
@@ -76,6 +78,7 @@ fn visit_node(
     file: &str,
     source: &str,
     context: &CContext,
+    function_summaries: &HashMap<String, KeyFamily>,
     findings: &mut Vec<Finding>,
     seen: &mut HashSet<(usize, String)>,
 ) {
@@ -96,6 +99,7 @@ fn visit_node(
             rsa_context,
             ecdh_context,
             ecdsa_context,
+            function_summaries,
         );
     }
 
@@ -135,7 +139,7 @@ fn visit_node(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            visit_node(child, file, source, &local_context, findings, seen);
+            visit_node(child, file, source, &local_context, function_summaries, findings, seen);
         }
     }
 }
@@ -147,6 +151,7 @@ fn collect_evp_contexts(
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
+    function_summaries: &HashMap<String, KeyFamily>,
 ) {
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
@@ -161,8 +166,19 @@ fn collect_evp_contexts(
                     contexts.insert(variable, family);
                 } else if value.kind() == "identifier" {
                     let alias = node_text(value, source).trim().to_ascii_lowercase();
-                    if let Some(family) = contexts.get(&alias).copied() {
+                    if let Some(family) = contexts
+                        .get(&alias)
+                        .copied()
+                        .or_else(|| function_summaries.get(&alias).copied())
+                    {
                         contexts.insert(variable, family);
+                    }
+                } else if value.kind() == "call_expression" {
+                    if let Some(function) = value.child_by_field_name("function") {
+                        let helper = compact(node_text(function, source)).to_ascii_lowercase();
+                        if let Some(family) = function_summaries.get(&helper).copied() {
+                            contexts.insert(variable, family);
+                        }
                     }
                 }
             }
@@ -178,9 +194,91 @@ fn collect_evp_contexts(
                 rsa_context,
                 ecdh_context,
                 ecdsa_context,
+                function_summaries,
             );
         }
     }
+}
+
+fn collect_function_summaries(
+    root: Node<'_>,
+    source: &str,
+) -> HashMap<String, KeyFamily> {
+    let mut summaries = HashMap::new();
+    collect_function_summaries_recursive(root, source, &mut summaries);
+    summaries
+}
+
+fn collect_function_summaries_recursive(
+    node: Node<'_>,
+    source: &str,
+    summaries: &mut HashMap<String, KeyFamily>,
+) {
+    if node.kind() == "function_definition" {
+        if let (Some(declarator), Some(body)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("body"),
+        ) {
+            if let Some(function_declarator) = find_node_kind(declarator, "function_declarator") {
+                if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
+                    if let Some(name) = find_identifier(name_node, source) {
+                        let context = CContext::from_source("", node_text(node, source));
+                        if let Some(family) = returned_context_family(body, source, &context) {
+                            summaries.insert(name, family);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_function_summaries_recursive(child, source, summaries);
+        }
+    }
+}
+
+fn returned_context_family(
+    node: Node<'_>,
+    source: &str,
+    context: &CContext,
+) -> Option<KeyFamily> {
+    if node.kind() == "return_statement" {
+        let expression = compact(node_text(node, source)).to_ascii_lowercase();
+        return family_from_initializer(
+            &expression,
+            context.rsa,
+            context.ecdh,
+            context.ecdsa,
+        );
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            if let Some(family) = returned_context_family(child, source, context) {
+                return Some(family);
+            }
+        }
+    }
+
+    None
+}
+
+fn find_node_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
+    if node.kind() == kind {
+        return Some(node);
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            if let Some(found) = find_node_kind(child, kind) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
 }
 
 fn family_from_initializer(
@@ -432,6 +530,31 @@ void evp_operations(void) {
             !finding.snippet.contains("EVP_PKEY_CTX_new_id")
                 && !finding.snippet.contains("EVP_PKEY_CTX_new_from_name")
         }));
+    }
+
+    #[test]
+    fn resolves_evp_context_family_returned_by_local_helper() {
+        let source = r#"
+EVP_PKEY_CTX *make_rsa_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+
+void perform_operation(void) {
+    EVP_PKEY_CTX *ctx = make_rsa_context();
+    EVP_PKEY_encrypt_init(ctx);
+    EVP_PKEY_encrypt(ctx, output, &output_len, input, input_len);
+}
+"#;
+
+        let findings = scan_file("helper_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            2
+        );
+        assert!(findings.iter().all(|finding| !finding.snippet.contains("make_rsa_context")));
     }
 
     #[test]
