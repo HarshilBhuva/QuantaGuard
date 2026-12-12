@@ -380,13 +380,9 @@ fn returned_context_family(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(summary) = returned_context_family(
-                child,
-                source,
-                context,
-                known_summaries,
-                parameter_indices,
-            ) {
+            if let Some(summary) =
+                returned_context_family(child, source, context, known_summaries, parameter_indices)
+            {
                 return Some(summary);
             }
         }
