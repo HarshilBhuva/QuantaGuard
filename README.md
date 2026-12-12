@@ -17,12 +17,12 @@ and preparing reviewable migration guidance.
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
 | Python source detector | Implemented | Tree-sitter AST detection for RSA, ECDH/X25519, and ECDSA APIs |
-| C source detector | Not implemented | Tree-sitter C dependency is present; detector logic remains future work |
+| C source detector | Implemented | Tree-sitter AST detection for OpenSSL RSA, ECDH, and ECDSA APIs |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
 
-1. **Discovery:** Rust scanner parses Rust and Python source trees and emits normalized JSON findings.
+1. **Discovery:** Rust scanner parses Rust, Python, and C source trees and emits normalized JSON findings.
 2. **Assessment:** Python validates findings and maps classical primitives to candidate PQC replacements.
 3. **Migration planning:** Markdown reports and advisory unified patches provide review context.
 4. **Verification:** CI checks formatting, compilation, tests, linting, liboqs runtime smoke tests, and pinned real-repository scans.
@@ -69,6 +69,7 @@ GitHub Actions runs:
 - Python formatting, Ruff lint, and pytest.
 - Rust real-repository validation against pinned RustCrypto RSA, elliptic-curves, and X25519 sources.
 - Python real-repository validation against pinned pyca/cryptography and PyCryptodome sources.
+- C/OpenSSL real-repository validation against a pinned OpenSSL source snapshot.
 - Generated evidence bundles containing scanner findings, Markdown migration reports, and review-only unified patches.
 
 ## Real-repository validation
@@ -94,6 +95,16 @@ The Phase 6 workflow scans reproducible upstream snapshots:
 
 The validated run produced **347 findings**: 79 ECDH, 55 ECDSA, 127 RSA key-generation/encryption, and 86 RSA-signature findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings include upstream tests and examples and must be reviewed in their protocol context.
 
+## C/OpenSSL real-repository validation
+
+The Phase 7 workflow scans the `demos/` and `test/` trees from this pinned upstream snapshot:
+
+| Repository | Pinned commit |
+|---|---|
+| openssl/openssl | `170c90a991587f28dbe518709c9bd57876647099` |
+
+The validated run produced **162 findings**: 65 RSA key/key-transport, 14 RSA-signature, 62 ECDH, and 21 ECDSA findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; EVP classifications use function-level key-family context and still require human review.
+
 ## Roadmap
 
 1. **Complete:** binding-aware Rust RSA detection, including current RSA 0.10 key-generation and signature APIs.
@@ -102,6 +113,5 @@ The validated run produced **347 findings**: 79 ECDH, 55 ECDSA, 127 RSA key-gene
 4. **Complete:** reproducible classical-versus-PQC benchmarks for RSA-2048, P-256, ML-KEM-768, and ML-DSA-65.
 5. **Complete:** end-to-end Rust validation against pinned RustCrypto and X25519 repositories.
 6. **Complete:** Tree-sitter Python detection for RSA, ECDH/X25519, and ECDSA APIs, validated against pinned real repositories.
-7. **Next:** C source detection for OpenSSL RSA, ECDH, and ECDSA APIs.
-
-C source detection remains planned follow-up work; it is not currently advertised as implemented.
+7. **Complete:** Tree-sitter C detection for OpenSSL RSA, ECDH, and ECDSA APIs, validated against pinned OpenSSL demos and tests.
+8. **Next:** improve cross-language precision with alias/type-flow analysis and protocol-context-aware migration recommendations.
