@@ -10,6 +10,12 @@ enum KeyFamily {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum HelperReturnSummary {
+    Family(KeyFamily),
+    Parameter(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ParameterOperation {
     Encrypt,
     Sign,
@@ -23,7 +29,7 @@ struct ParameterUse {
 }
 
 struct FunctionSummaries {
-    return_families: HashMap<String, KeyFamily>,
+    return_families: HashMap<String, HelperReturnSummary>,
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
 }
 
