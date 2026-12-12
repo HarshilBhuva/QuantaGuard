@@ -9,10 +9,8 @@ const ECDSA_SIGNING_CALL_MARKERS: &[&str] = &[
     "SigningKey::from_slice",
     "SigningKey::random",
 ];
-const ECDSA_VERIFYING_CALL_MARKERS: &[&str] = &[
-    "VerifyingKey::from",
-    "VerifyingKey::from_sec1_bytes",
-];
+const ECDSA_VERIFYING_CALL_MARKERS: &[&str] =
+    &["VerifyingKey::from", "VerifyingKey::from_sec1_bytes"];
 const ECDSA_SIGN_METHODS: &[&str] = &["sign", "sign_with_rng"];
 const ECDSA_VERIFY_METHODS: &[&str] = &["verify", "verify_strict"];
 const ECDSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "unwrap"];
@@ -57,9 +55,7 @@ impl<'a> EcdsaVisitor<'a> {
                 .segments
                 .last()
                 .is_some_and(|segment| self.is_bound(&segment.ident.to_string(), scopes)),
-            Expr::Reference(reference) => {
-                self.is_key_expression(&reference.expr, markers, scopes)
-            }
+            Expr::Reference(reference) => self.is_key_expression(&reference.expr, markers, scopes),
             Expr::Paren(paren) => self.is_key_expression(&paren.expr, markers, scopes),
             Expr::Group(group) => self.is_key_expression(&group.expr, markers, scopes),
             Expr::Try(try_expr) => self.is_key_expression(&try_expr.expr, markers, scopes),
@@ -86,11 +82,7 @@ impl<'a> EcdsaVisitor<'a> {
         };
 
         let name = pattern.ident.to_string();
-        if self.is_key_expression(
-            &init.expr,
-            ECDSA_SIGNING_CALL_MARKERS,
-            &self.signing_scopes,
-        ) {
+        if self.is_key_expression(&init.expr, ECDSA_SIGNING_CALL_MARKERS, &self.signing_scopes) {
             if let Some(scope) = self.signing_scopes.last_mut() {
                 scope.insert(name.clone());
             }
@@ -128,11 +120,7 @@ impl<'a, 'ast> Visit<'ast> for EcdsaVisitor<'a> {
             .chain(ECDSA_VERIFYING_CALL_MARKERS.iter())
             .any(|marker| name.contains(&compact_tokens(marker)))
         {
-            self.push(
-                node_line(&Expr::Call(node.clone())),
-                name,
-                Confidence::High,
-            );
+            self.push(node_line(&Expr::Call(node.clone())), name, Confidence::High);
         }
         visit::visit_expr_call(self, node);
     }
@@ -204,12 +192,12 @@ mod tests {
                 .count(),
             2
         );
-        assert!(findings.iter().any(|finding| {
-            finding.snippet.starts_with("signing_key.sign")
-        }));
-        assert!(findings.iter().any(|finding| {
-            finding.snippet.starts_with("verifying_key.verify")
-        }));
+        assert!(findings
+            .iter()
+            .any(|finding| { finding.snippet.starts_with("signing_key.sign") }));
+        assert!(findings
+            .iter()
+            .any(|finding| { finding.snippet.starts_with("verifying_key.verify") }));
     }
 
     #[test]
@@ -223,9 +211,7 @@ mod tests {
             }
         "#;
 
-        assert!(scan_rust_source("sample.rs", source)
-            .unwrap()
-            .is_empty());
+        assert!(scan_rust_source("sample.rs", source).unwrap().is_empty());
     }
 
     #[test]
