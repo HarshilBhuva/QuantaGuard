@@ -112,6 +112,10 @@ impl ContextResolver<'_> {
                     }
                 })
             }
+            "field_expression" => {
+                let key = context_expression_key(value, self.source)?;
+                context_family_at(self.contexts, &key, byte_offset)
+            }
             "call_expression" => {
                 if let Some(family) = family_from_initializer(
                     &compact(node_text(value, self.source)).to_ascii_lowercase(),
@@ -156,6 +160,16 @@ impl ContextResolver<'_> {
                 })
             }
         }
+    }
+}
+
+fn context_expression_key(node: Node<'_>, source: &str) -> Option<String> {
+    match node.kind() {
+        "identifier" | "field_expression" => {
+            let expression = compact(node_text(node, source)).to_ascii_lowercase();
+            (!expression.is_empty()).then_some(expression)
+        }
+        _ => None,
     }
 }
 
@@ -1287,8 +1301,8 @@ fn collect_evp_contexts(
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
         ) {
-            if left.kind() == "identifier" {
-                if let Some(variable) = find_identifier(left, source) {
+            if matches!(left.kind(), "identifier" | "field_expression") {
+                if let Some(variable) = context_expression_key(left, source) {
                     let family = ContextResolver {
                         source,
                         contexts,
@@ -1825,6 +1839,44 @@ void caller(void) {
 
         let findings = scan_file("function_pointer_reassigned.c", source).unwrap();
         assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
+    }
+
+    #[test]
+    fn tracks_evp_context_families_in_struct_fields_and_aliases() {
+        let source = r#"
+struct CryptoState {
+    EVP_PKEY_CTX *ctx;
+};
+
+void caller(void) {
+    struct CryptoState state;
+    state.ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(state.ctx);
+
+    EVP_PKEY_CTX *alias = state.ctx;
+    EVP_PKEY_encrypt(alias);
+
+    state.ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_derive_init(state.ctx);
+    EVP_PKEY_encrypt_init(state.ctx);
+}
+"#;
+
+        let findings = scan_file("struct_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            2
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            1
+        );
     }
 
     #[test]
