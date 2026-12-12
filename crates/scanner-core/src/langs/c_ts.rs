@@ -622,11 +622,7 @@ fn collect_evp_contexts(
                     contexts.insert(variable, family);
                 } else if value.kind() == "identifier" {
                     let alias = node_text(value, source).trim().to_ascii_lowercase();
-                    if let Some(family) = contexts
-                        .get(&alias)
-                        .copied()
-                        .or_else(|| function_summaries.get(&alias).copied())
-                    {
+                    if let Some(family) = contexts.get(&alias).copied() {
                         contexts.insert(variable, family);
                     }
                 } else if value.kind() == "call_expression" {
@@ -753,13 +749,9 @@ fn returned_context_family(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(summary) = returned_context_family(
-                child,
-                source,
-                context,
-                known_summaries,
-                parameter_indices,
-            ) {
+            if let Some(summary) =
+                returned_context_family(child, source, context, known_summaries, parameter_indices)
+            {
                 return Some(summary);
             }
         }
@@ -1339,7 +1331,9 @@ void perform_operation(void) {
                 .count(),
             2
         );
-        assert!(!findings.iter().any(|finding| finding.snippet.contains("dh_ctx")));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.snippet.contains("dh_ctx")));
     }
 
     #[test]
