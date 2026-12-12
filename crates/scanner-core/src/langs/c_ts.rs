@@ -652,9 +652,7 @@ void perform_operation(void) {
         ];
 
         let findings = super::scan_files(&files).unwrap();
-        assert!(!findings[2]
-            .iter()
-            .any(|finding| finding.primitive == "RSA"));
+        assert!(!findings[2].iter().any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
