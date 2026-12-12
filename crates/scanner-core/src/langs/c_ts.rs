@@ -634,6 +634,65 @@ void evp_operations(void) {
     }
 
     #[test]
+    fn propagates_evp_key_family_through_helper_functions_and_aliases() {
+        let source = r#"
+void encrypt_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_encrypt_init(ctx);
+    EVP_PKEY_encrypt(ctx, output, &output_len, input, input_len);
+}
+
+void encrypt_wrapper(EVP_PKEY_CTX *ctx) {
+    encrypt_helper(ctx);
+}
+
+void sign_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_sign_init(ctx);
+    EVP_PKEY_sign(ctx, signature, &signature_len, digest, digest_len);
+}
+
+void ecdh_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
+}
+
+void ambiguous_derive_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *rsa_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX *rsa_alias = rsa_ctx;
+    EVP_PKEY_CTX *ec_ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_CTX *dh_ctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
+
+    encrypt_wrapper(rsa_alias);
+    sign_helper(rsa_ctx);
+    ecdh_helper(ec_ctx);
+    ambiguous_derive_helper(ec_ctx);
+    ambiguous_derive_helper(dh_ctx);
+}
+"#;
+
+        let findings = scan_file("helper_flow.c", source).unwrap();
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA" && finding.snippet.contains("EVP_PKEY_encrypt")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA-SIGN" && finding.snippet.contains("EVP_PKEY_sign")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "ECDH" && finding.snippet.contains("EVP_PKEY_derive")
+        }));
+        assert!(!findings.iter().any(|finding| {
+            finding.primitive == "ECDH" && finding.file.contains("ambiguous_derive_helper")
+        }));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.snippet.contains("dh_ctx")));
+    }
+
+    #[test]
     fn does_not_leak_evp_key_family_context_between_functions() {
         let source = r#"
 void exchange(void) {
