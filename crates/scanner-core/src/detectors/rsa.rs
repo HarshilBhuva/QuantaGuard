@@ -15,7 +15,7 @@ const RSA_CALL_MARKERS: &[&str] = &[
 ];
 
 const RSA_METHOD_MARKERS: &[&str] = &["encrypt", "decrypt", "sign", "verify"];
-const RSA_ALIAS_METHODS: &[&str] = &["clone", "to_public_key", "public_key"];
+const RSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "public_key", "to_public_key", "unwrap"];
 
 pub struct RsaVisitor<'a> {
     pub file: &'a str,
@@ -63,6 +63,7 @@ impl<'a> RsaVisitor<'a> {
             Expr::Reference(reference) => self.is_rsa_expression(&reference.expr),
             Expr::Paren(paren) => self.is_rsa_expression(&paren.expr),
             Expr::Group(group) => self.is_rsa_expression(&group.expr),
+            Expr::Try(try_expr) => self.is_rsa_expression(&try_expr.expr),
             Expr::Call(call) => {
                 let call_name = compact_tokens(&call.func.to_token_stream().to_string());
                 RSA_CALL_MARKERS
