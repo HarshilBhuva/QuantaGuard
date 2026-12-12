@@ -12,7 +12,7 @@ use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
 use p256::elliptic_curve::sec1::ToEncodedPoint;
-use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
+use p256::SecretKey as P256SecretKey;
 use rand::rngs::OsRng;
 use rsa::oaep::Oaep;
 use rsa::pss::{SigningKey as RsaPssSigningKey, VerifyingKey as RsaPssVerifyingKey};
