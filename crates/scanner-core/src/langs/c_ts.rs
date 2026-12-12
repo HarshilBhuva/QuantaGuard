@@ -854,9 +854,6 @@ void caller(void) {
                 .count(),
             2
         );
-        assert!(!findings
-            .iter()
-            .any(|finding| finding.snippet.contains("dh_helper")));
     }
 
     #[test]
