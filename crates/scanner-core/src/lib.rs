@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 
 pub fn scan_dir(root: &Path) -> anyhow::Result<ScanReport> {
     let mut findings: Vec<Finding> = Vec::new();
+    let mut c_sources = Vec::new();
 
     for entry in WalkDir::new(root)
         .into_iter()
@@ -25,16 +26,23 @@ pub fn scan_dir(root: &Path) -> anyhow::Result<ScanReport> {
             Err(_) => continue, // skip binary/unreadable files
         };
 
-        let file_findings = match ext {
-            "rs" => langs::rust_ast::scan_file(&file_str, &source),
-            "py" => langs::python_ts::scan_file(&file_str, &source),
-            "c" | "h" => langs::c_ts::scan_file(&file_str, &source),
-            _ => continue,
+        match ext {
+            "rs" => findings.extend(
+                langs::rust_ast::scan_file(&file_str, &source)
+                    .with_context(|| format!("failed to scan source file {file_str}"))?,
+            ),
+            "py" => findings.extend(
+                langs::python_ts::scan_file(&file_str, &source)
+                    .with_context(|| format!("failed to scan source file {file_str}"))?,
+            ),
+            "c" | "h" => c_sources.push((file_str, source)),
+            _ => {}
         }
-        .with_context(|| format!("failed to scan source file {file_str}"))?;
-
-        findings.extend(file_findings);
     }
+
+    let c_findings = langs::c_ts::scan_files(&c_sources)
+        .context("failed to scan C source files with project-wide summaries")?;
+    findings.extend(c_findings.into_iter().flatten());
 
     Ok(ScanReport { findings })
 }
