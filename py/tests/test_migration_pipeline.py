@@ -44,9 +44,7 @@ def test_rsa_key_transport_maps_to_ml_kem(mapper: MigrationMapper) -> None:
 
 
 def test_rsa_signatures_map_to_ml_dsa(mapper: MigrationMapper) -> None:
-    result = mapper.map_finding(
-        make_finding(primitive="RSA-SIGN", snippet="signing_key.sign(..)")
-    )
+    result = mapper.map_finding(make_finding(primitive="RSA-SIGN", snippet="signing_key.sign(..)"))
     assert result.mapping_key == "RSA-SIGN"
     assert result.category == "SIG"
     assert result.replacement == "ML-DSA-65"
