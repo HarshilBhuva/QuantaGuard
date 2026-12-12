@@ -676,8 +676,8 @@ fn collect_function_summaries(
 fn collect_function_summaries_recursive(
     node: Node<'_>,
     source: &str,
-    known_summaries: &HashMap<String, KeyFamily>,
-    summaries: &mut HashMap<String, KeyFamily>,
+    known_summaries: &HashMap<String, HelperReturnSummary>,
+    summaries: &mut HashMap<String, HelperReturnSummary>,
 ) {
     if node.kind() == "function_definition" {
         if let (Some(declarator), Some(body)) = (
@@ -688,10 +688,15 @@ fn collect_function_summaries_recursive(
                 if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
                     if let Some(name) = find_identifier(name_node, source) {
                         let context = CContext::from_source("", node_text(node, source));
-                        if let Some(family) =
-                            returned_context_family(body, source, &context, known_summaries)
-                        {
-                            summaries.insert(name, family);
+                        let parameter_indices = parameter_indices(function_declarator, source);
+                        if let Some(summary) = returned_context_family(
+                            body,
+                            source,
+                            &context,
+                            known_summaries,
+                            &parameter_indices,
+                        ) {
+                            summaries.insert(name, summary);
                         }
                     }
                 }
@@ -710,34 +715,135 @@ fn returned_context_family(
     node: Node<'_>,
     source: &str,
     context: &CContext,
-    known_summaries: &HashMap<String, KeyFamily>,
-) -> Option<KeyFamily> {
+    known_summaries: &HashMap<String, HelperReturnSummary>,
+    parameter_indices: &HashMap<String, usize>,
+) -> Option<HelperReturnSummary> {
     if node.kind() == "return_statement" {
         let expression = compact(node_text(node, source)).to_ascii_lowercase();
         if let Some(family) =
             family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa)
         {
-            return Some(family);
+            return Some(HelperReturnSummary::Family(family));
         }
 
         if let Some(call) = find_node_kind(node, "call_expression") {
-            if let Some(function) = call.child_by_field_name("function") {
-                let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                return known_summaries.get(&helper).copied();
+            let function = call.child_by_field_name("function")?;
+            let helper = compact(node_text(function, source)).to_ascii_lowercase();
+            if let Some(summary) = known_summaries.get(&helper).copied() {
+                return match summary {
+                    HelperReturnSummary::Family(family) => {
+                        Some(HelperReturnSummary::Family(family))
+                    }
+                    HelperReturnSummary::Parameter(index) => {
+                        let arguments = call.child_by_field_name("arguments")?;
+                        let argument = arguments.named_child(index)?;
+                        let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+                        if let Some(family) = family_from_argument(&expression) {
+                            Some(HelperReturnSummary::Family(family))
+                        } else {
+                            parameter_indices
+                                .get(&expression)
+                                .copied()
+                                .map(HelperReturnSummary::Parameter)
+                        }
+                    }
+                };
             }
+            return constructor_return_summary(call, source, parameter_indices);
         }
         return None;
     }
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(family) = returned_context_family(child, source, context, known_summaries) {
-                return Some(family);
+            if let Some(summary) = returned_context_family(
+                child,
+                source,
+                context,
+                known_summaries,
+                parameter_indices,
+            ) {
+                return Some(summary);
             }
         }
     }
 
     None
+}
+
+fn parameter_indices(function_declarator: Node<'_>, source: &str) -> HashMap<String, usize> {
+    let mut indices = HashMap::new();
+    if let Some(parameters) = function_declarator.child_by_field_name("parameters") {
+        let mut parameter_index = 0;
+        for index in 0..parameters.named_child_count() {
+            if let Some(parameter) = parameters.named_child(index) {
+                if parameter.kind() == "parameter_declaration" {
+                    if let Some(declarator) = parameter.child_by_field_name("declarator") {
+                        if let Some(name) = find_identifier(declarator, source) {
+                            indices.insert(name, parameter_index);
+                        }
+                    }
+                    parameter_index += 1;
+                }
+            }
+        }
+    }
+    indices
+}
+
+fn family_from_argument(argument: &str) -> Option<KeyFamily> {
+    let normalized = compact(argument).to_ascii_lowercase();
+    if normalized.contains("evp_pkey_rsa") || normalized.contains("\"rsa\"") {
+        return Some(KeyFamily::Rsa);
+    }
+    if normalized.contains("evp_pkey_ec") || normalized.contains("\"ec\"") {
+        return Some(KeyFamily::Ec);
+    }
+    if normalized.contains("evp_pkey_dh") || normalized.contains("\"dh\"") {
+        return Some(KeyFamily::Dh);
+    }
+    None
+}
+
+fn constructor_return_summary(
+    call: Node<'_>,
+    source: &str,
+    parameter_indices: &HashMap<String, usize>,
+) -> Option<HelperReturnSummary> {
+    let function = call.child_by_field_name("function")?;
+    let name = compact(node_text(function, source)).to_ascii_lowercase();
+    let argument_index = match name.as_str() {
+        "evp_pkey_ctx_new_id" => 0,
+        "evp_pkey_ctx_new_from_name" => 1,
+        _ => return None,
+    };
+    let arguments = call.child_by_field_name("arguments")?;
+    let argument = arguments.named_child(argument_index)?;
+    let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+    if let Some(family) = family_from_argument(&expression) {
+        return Some(HelperReturnSummary::Family(family));
+    }
+    parameter_indices
+        .get(&expression)
+        .copied()
+        .map(HelperReturnSummary::Parameter)
+}
+
+fn resolve_helper_return(
+    summary: HelperReturnSummary,
+    call: Node<'_>,
+    source: &str,
+    contexts: &HashMap<String, KeyFamily>,
+) -> Option<KeyFamily> {
+    match summary {
+        HelperReturnSummary::Family(family) => Some(family),
+        HelperReturnSummary::Parameter(index) => {
+            let arguments = call.child_by_field_name("arguments")?;
+            let argument = arguments.named_child(index)?;
+            let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+            family_from_argument(&expression).or_else(|| contexts.get(&expression).copied())
+        }
+    }
 }
 
 fn find_node_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
