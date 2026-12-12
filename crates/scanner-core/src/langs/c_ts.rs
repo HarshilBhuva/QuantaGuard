@@ -138,14 +138,10 @@ fn classify_call(
         if call.contains("evp_pkey_rsa") || call.contains("\"rsa\"") {
             return Some(("RSA", Confidence::High));
         }
-        if (call.contains("evp_pkey_ec") || call.contains("\"ec\""))
-            && context.ecdh
-        {
+        if (call.contains("evp_pkey_ec") || call.contains("\"ec\"")) && context.ecdh {
             return Some(("ECDH", Confidence::Medium));
         }
-        if (call.contains("evp_pkey_ec") || call.contains("\"ec\""))
-            && context.ecdsa
-        {
+        if (call.contains("evp_pkey_ec") || call.contains("\"ec\"")) && context.ecdsa {
             return Some(("ECDSA", Confidence::Medium));
         }
     }
@@ -205,10 +201,7 @@ fn classify_call(
 
     // Legacy EC key creation is ambiguous by itself. Use the operation family
     // in the same file to avoid treating every EC key as an ECDH key.
-    if matches!(
-        function,
-        "ec_key_new_by_curve_name" | "ec_key_generate_key"
-    ) {
+    if matches!(function, "ec_key_new_by_curve_name" | "ec_key_generate_key") {
         if context.ecdh {
             return Some(("ECDH", Confidence::Medium));
         }
@@ -225,7 +218,10 @@ fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
 }
 
 fn compact(value: &str) -> String {
-    value.chars().filter(|character| !character.is_whitespace()).collect()
+    value
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect()
 }
 
 #[cfg(test)]
@@ -261,7 +257,9 @@ void crypto_operations(void) {
         assert!(findings
             .iter()
             .any(|finding| finding.primitive == "RSA" && finding.confidence == Confidence::High));
-        assert!(findings.iter().any(|finding| finding.primitive == "RSA-SIGN"));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.primitive == "RSA-SIGN"));
         assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
         assert!(findings.iter().any(|finding| finding.primitive == "ECDSA"));
         assert!(findings
