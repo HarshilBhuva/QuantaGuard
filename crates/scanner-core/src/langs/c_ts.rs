@@ -306,7 +306,9 @@ fn collect_function_summaries_recursive(
                 if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
                     if let Some(name) = find_identifier(name_node, source) {
                         let context = CContext::from_source("", node_text(node, source));
-                        if let Some(family) = returned_context_family(body, source, &context, known_summaries) {
+                        if let Some(family) =
+                            returned_context_family(body, source, &context, known_summaries)
+                        {
                             summaries.insert(name, family);
                         }
                     }
@@ -347,9 +349,7 @@ fn returned_context_family(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(family) =
-                returned_context_family(child, source, context, known_summaries)
-            {
+            if let Some(family) = returned_context_family(child, source, context, known_summaries) {
                 return Some(family);
             }
         }
