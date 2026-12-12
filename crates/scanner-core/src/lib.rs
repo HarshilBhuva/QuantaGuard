@@ -26,9 +26,9 @@ pub fn scan_dir(root: &Path) -> anyhow::Result<ScanReport> {
         };
 
         let file_findings = match ext {
-            "rs" => langs::rust_ast::scan_file(&file_str, &source)?,
-            "py" => langs::python_ts::scan_file(&file_str, &source)?,
-            "c" | "h" => langs::c_ts::scan_file(&file_str, &source)?,
+            "rs" => langs::rust_ast::scan_file(&file_str, &source),
+            "py" => langs::python_ts::scan_file(&file_str, &source),
+            "c" | "h" => langs::c_ts::scan_file(&file_str, &source),
             _ => continue,
         }
         .with_context(|| format!("failed to scan source file {file_str}"))?;
