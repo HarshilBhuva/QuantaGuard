@@ -483,9 +483,7 @@ fn collect_parameter_operations_recursive(
                 if declaration.contains("evp_pkey_ctx") {
                     context_variables.insert(variable.clone());
                     let aliases_parameter = value.kind() == "identifier"
-                        && aliases.contains(
-                            &node_text(value, source).trim().to_ascii_lowercase(),
-                        );
+                        && aliases.contains(&node_text(value, source).trim().to_ascii_lowercase());
                     if aliases_parameter {
                         aliases.insert(variable);
                     } else {
@@ -504,15 +502,14 @@ fn collect_parameter_operations_recursive(
             if left.kind() == "identifier" {
                 if let Some(variable) = find_identifier(left, source) {
                     if context_variables.contains(&variable) {
-                    let aliases_parameter = right.kind() == "identifier"
-                        && aliases.contains(
-                            &node_text(right, source).trim().to_ascii_lowercase(),
-                        );
-                    if aliases_parameter {
-                        aliases.insert(variable);
-                    } else {
-                        aliases.remove(&variable);
-                    }
+                        let aliases_parameter = right.kind() == "identifier"
+                            && aliases
+                                .contains(&node_text(right, source).trim().to_ascii_lowercase());
+                        if aliases_parameter {
+                            aliases.insert(variable);
+                        } else {
+                            aliases.remove(&variable);
+                        }
                     }
                 }
             }
