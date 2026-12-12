@@ -55,17 +55,34 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
 pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
     let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
 
-    for (_, source) in files {
-        let tree = parse_c(source)?;
-        for (name, family) in collect_function_summaries(tree.root_node(), source) {
-            project_summaries
-                .entry(name)
-                .and_modify(|existing| {
-                    if *existing != Some(family) {
-                        *existing = None;
+    loop {
+        let known_summaries = project_summaries
+            .iter()
+            .filter_map(|(name, family)| family.map(|family| (name.clone(), family)))
+            .collect::<HashMap<_, _>>();
+        let mut changed = false;
+
+        for (_, source) in files {
+            let tree = parse_c(source)?;
+            for (name, family) in
+                collect_function_summaries(tree.root_node(), source, &known_summaries)
+            {
+                match project_summaries.get_mut(&name) {
+                    Some(Some(existing)) if *existing != family => {
+                        *project_summaries.get_mut(&name).expect("summary entry exists") = None;
+                        changed = true;
                     }
-                })
-                .or_insert(Some(family));
+                    Some(Some(_)) | Some(None) => {}
+                    None => {
+                        project_summaries.insert(name, Some(family));
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if !changed {
+            break;
         }
     }
 
@@ -99,8 +116,21 @@ fn scan_file_with_project_summaries(
     let tree = parse_c(source)?;
     let context = CContext::from_source(file, source);
     let mut function_summaries = project_summaries.clone();
-    // Translation-unit-local definitions take precedence over project summaries.
-    function_summaries.extend(collect_function_summaries(tree.root_node(), source));
+    // Resolve same-file helper chains, with local definitions taking precedence.
+    loop {
+        let local_summaries =
+            collect_function_summaries(tree.root_node(), source, &function_summaries);
+        let mut changed = false;
+        for (name, family) in local_summaries {
+            if function_summaries.get(&name).copied() != Some(family) {
+                function_summaries.insert(name, family);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
     visit_node(
@@ -251,15 +281,20 @@ fn collect_evp_contexts(
     }
 }
 
-fn collect_function_summaries(root: Node<'_>, source: &str) -> HashMap<String, KeyFamily> {
+fn collect_function_summaries(
+    root: Node<'_>,
+    source: &str,
+    known_summaries: &HashMap<String, KeyFamily>,
+) -> HashMap<String, KeyFamily> {
     let mut summaries = HashMap::new();
-    collect_function_summaries_recursive(root, source, &mut summaries);
+    collect_function_summaries_recursive(root, source, known_summaries, &mut summaries);
     summaries
 }
 
 fn collect_function_summaries_recursive(
     node: Node<'_>,
     source: &str,
+    known_summaries: &HashMap<String, KeyFamily>,
     summaries: &mut HashMap<String, KeyFamily>,
 ) {
     if node.kind() == "function_definition" {
@@ -271,7 +306,7 @@ fn collect_function_summaries_recursive(
                 if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
                     if let Some(name) = find_identifier(name_node, source) {
                         let context = CContext::from_source("", node_text(node, source));
-                        if let Some(family) = returned_context_family(body, source, &context) {
+                        if let Some(family) = returned_context_family(body, source, &context, known_summaries) {
                             summaries.insert(name, family);
                         }
                     }
@@ -282,20 +317,39 @@ fn collect_function_summaries_recursive(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            collect_function_summaries_recursive(child, source, summaries);
+            collect_function_summaries_recursive(child, source, known_summaries, summaries);
         }
     }
 }
 
-fn returned_context_family(node: Node<'_>, source: &str, context: &CContext) -> Option<KeyFamily> {
+fn returned_context_family(
+    node: Node<'_>,
+    source: &str,
+    context: &CContext,
+    known_summaries: &HashMap<String, KeyFamily>,
+) -> Option<KeyFamily> {
     if node.kind() == "return_statement" {
         let expression = compact(node_text(node, source)).to_ascii_lowercase();
-        return family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa);
+        if let Some(family) =
+            family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa)
+        {
+            return Some(family);
+        }
+
+        if let Some(call) = find_node_kind(node, "call_expression") {
+            if let Some(function) = call.child_by_field_name("function") {
+                let helper = compact(node_text(function, source)).to_ascii_lowercase();
+                return known_summaries.get(&helper).copied();
+            }
+        }
+        return None;
     }
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            if let Some(family) = returned_context_family(child, source, context) {
+            if let Some(family) =
+                returned_context_family(child, source, context, known_summaries)
+            {
                 return Some(family);
             }
         }
@@ -624,6 +678,67 @@ void perform_operation(void) {
                 .filter(|finding| finding.primitive == "RSA")
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn resolves_chained_local_evp_context_helpers() {
+        let source = r#"
+EVP_PKEY_CTX *make_base_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+
+EVP_PKEY_CTX *make_wrapped_context(void) {
+    return make_base_context();
+}
+
+void perform_operation(void) {
+    EVP_PKEY_CTX *ctx = make_wrapped_context();
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("chained_helpers.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn resolves_chained_evp_context_helpers_across_files() {
+        let base_helper = r#"
+EVP_PKEY_CTX *make_base_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+"#;
+        let wrapper = r#"
+EVP_PKEY_CTX *make_wrapped_context(void) {
+    return make_base_context();
+}
+"#;
+        let caller = r#"
+void perform_operation(void) {
+    EVP_PKEY_CTX *ctx = make_wrapped_context();
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+        let files = vec![
+            ("base.c".to_string(), base_helper.to_string()),
+            ("wrapper.c".to_string(), wrapper.to_string()),
+            ("caller.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert_eq!(
+            findings[2]
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
         );
     }
 
