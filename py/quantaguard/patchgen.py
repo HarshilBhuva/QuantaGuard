@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 from collections import defaultdict
 from pathlib import Path
+from typing import ClassVar
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
@@ -19,7 +20,7 @@ class PatchGenerationError(ValueError):
 class PatchGenerator:
     """Create unified diffs containing explicit, non-executable migration annotations."""
 
-    _COMMENT_PREFIX = {"rust": "//", "python": "#", "c": "//"}
+    _COMMENT_PREFIX: ClassVar[dict[str, str]] = {"rust": "//", "python": "#", "c": "//"}
 
     def __init__(self, mapper: MigrationMapper) -> None:
         self._mapper = mapper
