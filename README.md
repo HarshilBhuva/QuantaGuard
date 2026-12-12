@@ -17,7 +17,7 @@ and preparing reviewable migration guidance.
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
 | Python source detector | Implemented | Tree-sitter AST detection with import-aware, function-scoped context for RSA, ECDH/X25519, and ECDSA APIs |
-| C source detector | Implemented | Tree-sitter AST detection with source-ordered aliases, cross-file helper summaries, parameter-aware EVP context returns, and multi-hop helper-parameter operation tracking for RSA, ECDH, and ECDSA |
+| C source detector | Implemented | Tree-sitter AST detection with source-ordered local and struct-member context bindings, cross-file helper-return and multi-hop parameter summaries, conservative control-flow joins, and statically resolved local function pointers for RSA, ECDH, and ECDSA |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
@@ -118,4 +118,4 @@ The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-sign
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
 10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
 11. **Complete:** per-primitive protocol considerations and compatibility gates for KEM, signature, and hybrid key-agreement migrations.
-12. **In progress:** interprocedural C/OpenSSL alias/type-flow analysis. Implemented: same-file and cross-file helper-return summaries, transitive wrapper chains, multi-hop helper-parameter operation propagation, source-ordered EVP context assignments, helper-local pointer aliases and reassignment invalidation, parameterized EVP constructor selectors, and conservative alias joins across `if`, `switch`, ternary, and loop control flow. Remaining: indirect/function-pointer calls and broader pointer/heap alias cases.
+12. **Complete (conservative supported scope):** interprocedural C/OpenSSL alias/type-flow analysis. Implemented: same-file and cross-file helper-return summaries, transitive wrapper chains, multi-hop helper-parameter operation propagation, source-ordered local and direct struct-member EVP context assignments, helper-local pointer aliases and reassignment invalidation, parameterized EVP constructor selectors, conservative alias joins across `if`, `switch`, ternary, and loop control flow, and statically resolved local function-pointer calls. Deliberate limits: pointer-to-pointer mutation, pointer arithmetic, escaped/opaque heap aliases, and dynamically resolved function-pointer targets are not inferred; unknown flows remain unclassified rather than guessed.
