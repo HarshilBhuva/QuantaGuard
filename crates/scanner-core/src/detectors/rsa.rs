@@ -226,6 +226,39 @@ mod tests {
     }
 
     #[test]
+    fn detects_rsa_010_key_transport_and_signature_constructors() {
+        let source = r#"
+            use rsa::{Generate, PrivateKey, pss};
+
+            fn example() {
+                let private_key = PrivateKey::generate();
+                let public_key = private_key.to_public_key();
+                public_key.oaep_encrypt::<Sha256>(message);
+                private_key.oaep_decrypt::<Sha256>(ciphertext);
+                let signing_key =
+                    pss::SigningKey::<Sha256>::try_generate_from_rng(&mut rng).unwrap();
+            }
+        "#;
+
+        let findings = scan_rust_source("rsa_usage.rs", source).unwrap();
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA" && finding.snippet.contains("PrivateKey::generate")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA"
+                && finding.snippet.contains("public_key.oaep_encrypt")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA"
+                && finding.snippet.contains("private_key.oaep_decrypt")
+        }));
+        assert!(findings.iter().any(|finding| {
+            finding.primitive == "RSA-SIGN"
+                && finding.snippet.contains("pss::SigningKey")
+        }));
+    }
+
+    #[test]
     fn ignores_unrelated_methods_and_unbound_receivers() {
         let source = r#"
             fn example() {
