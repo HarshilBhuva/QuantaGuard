@@ -724,8 +724,8 @@ fn context_family_at(
     contexts
         .get(variable)?
         .iter()
-        .rev()
-        .find(|binding| binding.offset <= byte_offset)?
+        .filter(|binding| binding.offset <= byte_offset)
+        .max_by_key(|binding| binding.offset)?
         .family
 }
 
@@ -1037,8 +1037,11 @@ void crypto_operations(void) {
         let source = r#"
 void caller(void) {
     EVP_PKEY_CTX *ctx;
+    EVP_PKEY_CTX *alias;
     ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
     EVP_PKEY_encrypt_init(ctx);
+    alias = ctx;
+    EVP_PKEY_encrypt_init(alias);
 }
 "#;
 
@@ -1048,7 +1051,7 @@ void caller(void) {
                 .iter()
                 .filter(|finding| finding.primitive == "RSA")
                 .count(),
-            1
+            2
         );
     }
 
