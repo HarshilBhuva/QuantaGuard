@@ -852,17 +852,33 @@ EVP_PKEY_CTX *make_context(int key_type) {
     return EVP_PKEY_CTX_new_id(key_type, NULL);
 }
 
+EVP_PKEY_CTX *make_wrapped_context(int key_type) {
+    return make_context(key_type);
+}
+
+EVP_PKEY_CTX *make_named_context(const char *algorithm) {
+    return EVP_PKEY_CTX_new_from_name(NULL, algorithm, NULL);
+}
+
 void perform_operation(void) {
-    EVP_PKEY_CTX *rsa_ctx = make_context(EVP_PKEY_RSA);
+    EVP_PKEY_CTX *rsa_ctx = make_wrapped_context(EVP_PKEY_RSA);
     EVP_PKEY_encrypt_init(rsa_ctx);
     EVP_PKEY_CTX *ec_ctx = make_context(EVP_PKEY_EC);
     EVP_PKEY_derive_init(ec_ctx);
+    EVP_PKEY_CTX *named_ec_ctx = make_named_context("EC");
+    EVP_PKEY_derive_init(named_ec_ctx);
 }
 "#;
 
         let findings = scan_file("parameterized_helper.c", source).unwrap();
         assert!(findings.iter().any(|finding| finding.primitive == "RSA"));
-        assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            2
+        );
     }
 
     #[test]
