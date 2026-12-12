@@ -219,7 +219,8 @@ fn propagate_function_contexts(functions: &mut HashMap<String, FunctionInfo>) {
                 };
 
                 for (index, parameter) in callee.parameters.iter().enumerate() {
-                    let Some(argument) = call.arguments
+                    let Some(argument) = call
+                        .arguments
                         .get(index)
                         .and_then(|argument| simple_identifier(argument))
                     else {
