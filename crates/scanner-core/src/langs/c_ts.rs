@@ -7,6 +7,7 @@ enum KeyFamily {
     Rsa,
     Ec,
     Dh,
+    Ambiguous,
 }
 
 #[derive(Clone)]
