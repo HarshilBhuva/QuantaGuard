@@ -66,7 +66,7 @@ def test_ecdh_recommends_hybrid_migration(mapper: MigrationMapper) -> None:
         make_finding(primitive="ECDH", snippet="alice_secret.diffie_hellman(..)")
     )
     assert result.operation == "key_agreement"
-    assert result.replacement == "X25519+ML-KEM-768 (hybrid)"
+    assert result.replacement == "Hybrid X25519 + ML-KEM-768"
     assert any("standardized hybrid" in note for note in result.protocol_considerations)
 
 
