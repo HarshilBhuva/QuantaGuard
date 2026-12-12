@@ -453,6 +453,22 @@ fn collect_parameter_operations_recursive(
     context_variables: &mut HashSet<String>,
     uses: &mut Vec<ParameterUse>,
 ) {
+    if node.kind() == "declaration"
+        && node_text(node, source)
+            .to_ascii_lowercase()
+            .contains("evp_pkey_ctx")
+    {
+        for index in 0..node.named_child_count() {
+            if let Some(child) = node.named_child(index) {
+                if child.kind().contains("declarator") {
+                    if let Some(variable) = find_identifier(child, source) {
+                        context_variables.insert(variable);
+                    }
+                }
+            }
+        }
+    }
+
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
             node.child_by_field_name("declarator"),
@@ -485,8 +501,9 @@ fn collect_parameter_operations_recursive(
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
         ) {
-            if let Some(variable) = find_identifier(left, source) {
-                if context_variables.contains(&variable) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    if context_variables.contains(&variable) {
                     let aliases_parameter = right.kind() == "identifier"
                         && aliases.contains(
                             &node_text(right, source).trim().to_ascii_lowercase(),
@@ -495,6 +512,7 @@ fn collect_parameter_operations_recursive(
                         aliases.insert(variable);
                     } else {
                         aliases.remove(&variable);
+                    }
                     }
                 }
             }
