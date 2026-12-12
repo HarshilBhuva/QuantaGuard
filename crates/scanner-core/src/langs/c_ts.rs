@@ -230,6 +230,208 @@ fn visit_node(
     }
 }
 
+#[derive(Clone)]
+struct FunctionInfo {
+    parameters: Vec<String>,
+    context: CContext,
+    calls: Vec<FunctionCall>,
+}
+
+#[derive(Clone)]
+struct FunctionCall {
+    callee: String,
+    arguments: Vec<String>,
+}
+
+fn collect_function_infos(
+    node: Node<'_>,
+    file: &str,
+    source: &str,
+    function_summaries: &HashMap<String, KeyFamily>,
+    functions: &mut HashMap<String, FunctionInfo>,
+) {
+    if node.kind() == "function_definition" {
+        if let Some(name) = function_name(node, source) {
+            let mut context = CContext::from_source(file, node_text(node, source));
+            let rsa_context = context.rsa;
+            let ecdh_context = context.ecdh;
+            let ecdsa_context = context.ecdsa;
+            collect_evp_contexts(
+                node,
+                source,
+                &mut context.evp_contexts,
+                rsa_context,
+                ecdh_context,
+                ecdsa_context,
+                function_summaries,
+            );
+            functions.insert(
+                name,
+                FunctionInfo {
+                    parameters: function_parameters(node, source),
+                    context,
+                    calls: function_calls(node, source),
+                },
+            );
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_function_infos(child, file, source, function_summaries, functions);
+        }
+    }
+}
+
+fn propagate_function_contexts(
+    functions: &mut HashMap<String, FunctionInfo>,
+    function_summaries: &HashMap<String, KeyFamily>,
+) {
+    for _ in 0..functions.len() {
+        let snapshots = functions
+            .iter()
+            .map(|(name, info)| {
+                (
+                    name.clone(),
+                    info.context.evp_contexts.clone(),
+                    info.calls.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut changed = false;
+
+        for (_, caller_contexts, calls) in snapshots {
+            for call in calls {
+                let Some(callee) = functions.get_mut(&call.callee) else {
+                    continue;
+                };
+
+                for (index, parameter) in callee.parameters.iter().enumerate() {
+                    let Some(argument) = call.arguments.get(index) else {
+                        continue;
+                    };
+                    let Some(family) =
+                        family_for_argument(argument, &caller_contexts, function_summaries)
+                    else {
+                        continue;
+                    };
+
+                    let existing = callee.context.evp_contexts.get(parameter).copied();
+                    let next = match existing {
+                        None => family,
+                        Some(current) if current == family => current,
+                        Some(KeyFamily::Ambiguous) => KeyFamily::Ambiguous,
+                        Some(_) => KeyFamily::Ambiguous,
+                    };
+                    if existing != Some(next) {
+                        callee.context.evp_contexts.insert(parameter.clone(), next);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+}
+
+fn family_for_argument(
+    argument: &str,
+    caller_contexts: &HashMap<String, KeyFamily>,
+    function_summaries: &HashMap<String, KeyFamily>,
+) -> Option<KeyFamily> {
+    if let Some(identifier) = simple_identifier(argument) {
+        return caller_contexts
+            .get(&identifier)
+            .copied()
+            .or_else(|| function_summaries.get(&identifier).copied());
+    }
+
+    let normalized = compact(argument).to_ascii_lowercase();
+    let callee = normalized.split('(').next()?;
+    function_summaries.get(callee).copied()
+}
+
+fn function_name(node: Node<'_>, source: &str) -> Option<String> {
+    let declarator = node.child_by_field_name("declarator")?;
+    let function_declarator = find_node_kind(declarator, "function_declarator")?;
+    let name_node = function_declarator.child_by_field_name("declarator")?;
+    find_identifier(name_node, source)
+}
+
+fn function_parameters(node: Node<'_>, source: &str) -> Vec<String> {
+    let Some(declarator) = node.child_by_field_name("declarator") else {
+        return Vec::new();
+    };
+    let Some(function_declarator) = find_node_kind(declarator, "function_declarator") else {
+        return Vec::new();
+    };
+    let Some(parameters) = function_declarator.child_by_field_name("parameters") else {
+        return Vec::new();
+    };
+
+    let mut names = Vec::new();
+    for index in 0..parameters.named_child_count() {
+        let Some(parameter) = parameters.named_child(index) else {
+            continue;
+        };
+        if parameter.kind() == "parameter_declaration" {
+            if let Some(declarator) = parameter.child_by_field_name("declarator") {
+                if let Some(name) = find_identifier(declarator, source) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
+}
+
+fn function_calls(node: Node<'_>, source: &str) -> Vec<FunctionCall> {
+    let mut calls = Vec::new();
+    collect_function_calls(node, source, &mut calls);
+    calls
+}
+
+fn collect_function_calls(node: Node<'_>, source: &str, calls: &mut Vec<FunctionCall>) {
+    if node.kind() == "call_expression" {
+        if let (Some(function), Some(arguments)) = (
+            node.child_by_field_name("function"),
+            node.child_by_field_name("arguments"),
+        ) {
+            let callee = compact(node_text(function, source)).to_ascii_lowercase();
+            let arguments = (0..arguments.named_child_count())
+                .filter_map(|index| arguments.named_child(index))
+                .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
+                .collect();
+            calls.push(FunctionCall { callee, arguments });
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_function_calls(child, source, calls);
+        }
+    }
+}
+
+fn simple_identifier(value: &str) -> Option<String> {
+    let mut value = value.trim();
+    while value.starts_with('&') || value.starts_with('*') {
+        value = value[1..].trim_start();
+    }
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        Some(value.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
 fn collect_evp_contexts(
     node: Node<'_>,
     source: &str,
