@@ -67,9 +67,9 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
             for (name, family) in
                 collect_function_summaries(tree.root_node(), source, &known_summaries)
             {
-                match project_summaries.get_mut(&name) {
-                    Some(Some(existing)) if *existing != family => {
-                        *project_summaries.get_mut(&name).expect("summary entry exists") = None;
+                match project_summaries.get(&name).copied() {
+                    Some(Some(existing)) if existing != family => {
+                        project_summaries.insert(name, None);
                         changed = true;
                     }
                     Some(Some(_)) | Some(None) => {}
