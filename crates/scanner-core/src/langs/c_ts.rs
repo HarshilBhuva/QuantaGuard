@@ -43,7 +43,40 @@ struct ContextResolver<'a> {
 }
 
 impl ContextResolver<'_> {
-    fn insert_context_binding(
+    fn family_for_value(&self, value: Node<'_>, byte_offset: usize) -> Option<KeyFamily> {
+        match value.kind() {
+            "identifier" => {
+                let name = node_text(value, self.source).trim().to_ascii_lowercase();
+                context_family_at(self.contexts, &name, byte_offset)
+                    .or_else(|| self.function_summaries.get(&name).copied())
+            }
+            "call_expression" => {
+                if let Some(family) = family_from_initializer(
+                    &compact(node_text(value, self.source)).to_ascii_lowercase(),
+                    self.rsa_context,
+                    self.ecdh_context,
+                    self.ecdsa_context,
+                ) {
+                    return Some(family);
+                }
+                value
+                    .child_by_field_name("function")
+                    .map(|function| {
+                        compact(node_text(function, self.source)).to_ascii_lowercase()
+                    })
+                    .and_then(|name| self.function_summaries.get(&name).copied())
+            }
+            _ => family_from_initializer(
+                &compact(node_text(value, self.source)).to_ascii_lowercase(),
+                self.rsa_context,
+                self.ecdh_context,
+                self.ecdsa_context,
+            ),
+        }
+    }
+}
+
+fn insert_context_binding(
     contexts: &mut HashMap<String, Vec<ContextBinding>>,
     variable: String,
     offset: usize,
