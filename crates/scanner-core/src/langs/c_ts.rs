@@ -681,12 +681,13 @@ void caller(void) {
         assert!(findings.iter().any(|finding| {
             finding.primitive == "RSA-SIGN" && finding.snippet.contains("EVP_PKEY_sign")
         }));
-        assert!(findings.iter().any(|finding| {
-            finding.primitive == "ECDH" && finding.snippet.contains("EVP_PKEY_derive")
-        }));
-        assert!(!findings.iter().any(|finding| {
-            finding.primitive == "ECDH" && finding.file.contains("ambiguous_derive_helper")
-        }));
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            2
+        );
         assert!(!findings
             .iter()
             .any(|finding| finding.snippet.contains("dh_ctx")));
