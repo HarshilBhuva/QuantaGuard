@@ -1,21 +1,51 @@
-# Classical primitive -> NIST PQC replacement
-# category: KEM (key exchange) | SIG (signature)
 RSA:
   category: KEM
+  operation: key_transport
   replacement: ML-KEM-768
-  notes: "RSA used for key transport; replace with ML-KEM-768 encapsulation."
+  notes: "Use a key-encapsulation mechanism for RSA key transport/encryption. This mapping does not apply to RSA signatures."
+  protocol_considerations:
+    - "Replace the protocol's RSA encryption flow with explicit KEM encapsulation and decapsulation; do not treat KEM as a drop-in cipher."
+    - "If the protocol is migrating an existing key exchange, evaluate a standardized hybrid classical-plus-PQ construction during transition."
+  compatibility_checks:
+    - "Confirm both peers support the selected ML-KEM parameter set and wire encoding."
+    - "Validate public-key and ciphertext framing, message-size limits, and handshake fragmentation."
+    - "Test failure handling for invalid ciphertexts and decapsulation errors."
 
 RSA-SIGN:
   category: SIG
+  operation: signature
   replacement: ML-DSA-65
-  notes: "RSA used for signing (PKCS#1v1.5/PSS); replace with ML-DSA-65."
+  notes: "Use a post-quantum signature scheme for RSA signature operations."
+  protocol_considerations:
+    - "Update certificate, token, and message-signature algorithm negotiation where RSA signatures are used."
+    - "Account for larger public keys and signatures in certificates, handshakes, and signed messages."
+  compatibility_checks:
+    - "Verify signature encoding, canonicalization, and algorithm identifiers across implementations."
+    - "Test certificate-chain validation, trust-store compatibility, and verifier support."
+    - "Check message-size limits and fragmentation for signed protocol messages."
 
 ECDH:
   category: KEM
-  replacement: X25519+ML-KEM-768 (hybrid)
-  notes: "Prefer hybrid over pure PQC during transition; matches Chrome/OpenSSH defaults."
+  operation: key_agreement
+  replacement: "Hybrid X25519 + ML-KEM-768"
+  notes: "Prefer a standardized hybrid key exchange during migration; do not concatenate shared secrets ad hoc."
+  protocol_considerations:
+    - "Use a standardized hybrid group and combiner with transcript binding and downgrade protection."
+    - "Keep classical and post-quantum contributions bound to the same authenticated handshake."
+  compatibility_checks:
+    - "Confirm both peers negotiate the same hybrid group and parameter set."
+    - "Validate key-share framing, transcript authentication, and downgrade behavior."
+    - "Test classical-only fallback policy and ensure it is explicit and observable."
 
 ECDSA:
   category: SIG
+  operation: signature
   replacement: ML-DSA-65
-  notes: "Drop-in for P-256 signing where hybrid signing isn't required."
+  notes: "Replace ECDSA signing and verification with a post-quantum signature scheme."
+  protocol_considerations:
+    - "Update certificate and message-signature algorithm negotiation for ML-DSA."
+    - "Account for larger public keys and signatures in certificate chains and protocol messages."
+  compatibility_checks:
+    - "Verify signature encoding, algorithm identifiers, and verifier interoperability."
+    - "Test certificate-chain issuance, validation, rotation, and trust-store compatibility."
+    - "Check message-size limits and fragmentation in every supported protocol."

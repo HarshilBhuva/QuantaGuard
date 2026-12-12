@@ -31,12 +31,12 @@ and preparing reviewable migration guidance.
 
 | Classical use | Candidate replacement | Migration note |
 |---|---|---|
-| RSA key transport / encryption | ML-KEM-768 | Use encapsulation/decapsulation; validate protocol and key handling |
-| RSA signatures | ML-DSA-65 | Validate signature format and interoperability |
-| ECDH | X25519 + ML-KEM-768 | Prefer a hybrid transition design |
-| ECDSA | ML-DSA-65 | Validate signature protocol and encoding |
+| RSA key transport / encryption | ML-KEM-768 | Replace encryption with KEM encapsulation/decapsulation; validate framing and peer support |
+| RSA signatures | ML-DSA-65 | Update signature negotiation, certificate formats, and verifier support |
+| ECDH | X25519 + ML-KEM-768 | Use a standardized hybrid group/combiner with downgrade protection |
+| ECDSA | ML-DSA-65 | Update signature identifiers, certificate chains, and message-size handling |
 
-The mapping catalog lives in `mappings/primitive_map.yaml`.
+The mapping catalog lives in `mappings/primitive_map.yaml`. Reports include per-primitive protocol considerations and compatibility checks. These are generic guidance based on the detected operation; QuantaGuard does not yet infer the enclosing protocol.
 
 ## Build and scan
 
@@ -117,4 +117,5 @@ The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-sign
 8. **Complete:** explicit RSA key-transport versus RSA-signature classification, with mapper decisions based on detector primitives rather than snippet text.
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
 10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
-11. **Next:** interprocedural alias/type-flow analysis and protocol-context-aware migration recommendations.
+11. **Complete:** per-primitive protocol considerations and compatibility gates for KEM, signature, and hybrid key-agreement migrations.
+12. **Next:** interprocedural alias/type-flow analysis across helper functions and files.
