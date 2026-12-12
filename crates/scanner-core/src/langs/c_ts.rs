@@ -155,12 +155,9 @@ fn collect_evp_contexts(
         ) {
             if let Some(variable) = find_identifier(declarator, source) {
                 let initializer = compact(node_text(value, source)).to_ascii_lowercase();
-                if let Some(family) = family_from_initializer(
-                    &initializer,
-                    rsa_context,
-                    ecdh_context,
-                    ecdsa_context,
-                ) {
+                if let Some(family) =
+                    family_from_initializer(&initializer, rsa_context, ecdh_context, ecdsa_context)
+                {
                     contexts.insert(variable, family);
                 } else if value.kind() == "identifier" {
                     let alias = node_text(value, source).trim().to_ascii_lowercase();
@@ -207,10 +204,7 @@ fn family_from_initializer(
     }
 
     if initializer.contains("evp_pkey_ctx_new_from_pkey") {
-        match (
-            rsa_context,
-            ecdh_context || ecdsa_context,
-        ) {
+        match (rsa_context, ecdh_context || ecdsa_context) {
             (true, false) => return Some(KeyFamily::Rsa),
             (false, true) => return Some(KeyFamily::Ec),
             _ => {}
@@ -426,7 +420,9 @@ void evp_operations(void) {
 
         let findings = scan_file("evp_crypto.c", source).unwrap();
         assert!(findings.iter().any(|finding| finding.primitive == "RSA"));
-        assert!(findings.iter().any(|finding| finding.primitive == "RSA-SIGN"));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.primitive == "RSA-SIGN"));
         assert!(findings.iter().any(|finding| finding.primitive == "ECDH"));
         assert!(findings.iter().any(|finding| finding.primitive == "ECDSA"));
         assert!(!findings
