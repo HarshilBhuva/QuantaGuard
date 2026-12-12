@@ -414,6 +414,10 @@ void evp_operations(void) {
     EVP_PKEY_derive_set_peer(ec_ctx, peer);
     EVP_PKEY_derive(ec_ctx, secret, &secret_len);
 
+    EVP_PKEY_CTX *ec_sig_ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_sign_init(ec_sig_ctx);
+    EVP_PKEY_sign(ec_sig_ctx, signature, &signature_len, digest, digest_len);
+
     EVP_PKEY_CTX *dh_ctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
     EVP_PKEY_derive_init(dh_ctx);
     EVP_PKEY_derive(dh_ctx, dh_secret, &dh_secret_len);
