@@ -15,17 +15,24 @@ enum HelperReturnSummary {
     Parameter(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ParameterOperation {
     Encrypt,
     Sign,
     Derive,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ParameterUse {
-    parameter_index: usize,
-    operation: ParameterOperation,
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ParameterUse {
+    Operation {
+        parameter_index: usize,
+        operation: ParameterOperation,
+    },
+    Forward {
+        parameter_index: usize,
+        callee: String,
+        callee_parameter_index: usize,
+    },
 }
 
 struct FunctionSummaries {
@@ -385,34 +392,40 @@ fn visit_node(
                 push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
 
-            if let Some(uses) = function_summaries.parameter_uses.get(&function_name) {
-                if let Some(arguments) = node.child_by_field_name("arguments") {
-                    for parameter_use in uses {
-                        let family = arguments
-                            .named_child(parameter_use.parameter_index)
-                            .and_then(|argument| {
-                                context_family_for_argument(
-                                    argument,
-                                    source,
-                                    &local_context,
-                                    &function_summaries.return_families,
-                                    node.start_byte(),
-                                )
-                            });
-                        if let Some(primitive) =
-                            classify_parameter_operation(parameter_use.operation, family)
-                        {
-                            push_finding(
-                                file,
-                                node,
-                                call_text,
-                                primitive,
-                                Confidence::Medium,
-                                findings,
-                                seen,
-                            );
+            if let Some(arguments) = node.child_by_field_name("arguments") {
+                let mut argument_families = HashMap::new();
+                for index in 0..arguments.named_child_count() {
+                    if let Some(argument) = arguments.named_child(index) {
+                        if let Some(family) = context_family_for_argument(
+                            argument,
+                            source,
+                            &local_context,
+                            &function_summaries.return_families,
+                            node.start_byte(),
+                        ) {
+                            argument_families.insert(index, family);
                         }
                     }
+                }
+
+                let mut primitives = Vec::new();
+                resolve_parameter_uses(
+                    &function_name,
+                    &argument_families,
+                    &function_summaries.parameter_uses,
+                    &mut HashSet::new(),
+                    &mut primitives,
+                );
+                for primitive in primitives {
+                    push_finding(
+                        file,
+                        node,
+                        call_text,
+                        primitive,
+                        Confidence::Medium,
+                        findings,
+                        seen,
+                    );
                 }
             }
         }
@@ -473,6 +486,73 @@ fn context_family_for_argument(
         function_summaries,
     }
     .family_for_value(argument, byte_offset)
+}
+
+fn simple_identifier(value: &str) -> Option<String> {
+    let mut value = value.trim();
+    while value.starts_with('&') || value.starts_with('*') {
+        value = value[1..].trim_start();
+    }
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        Some(value.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn resolve_parameter_uses(
+    function: &str,
+    argument_families: &HashMap<usize, KeyFamily>,
+    summaries: &HashMap<String, Vec<ParameterUse>>,
+    visiting: &mut HashSet<String>,
+    primitives: &mut Vec<&'static str>,
+) {
+    let function = function.to_ascii_lowercase();
+    if !visiting.insert(function.clone()) {
+        return;
+    }
+
+    if let Some(uses) = summaries.get(&function) {
+        for parameter_use in uses {
+            match parameter_use {
+                ParameterUse::Operation {
+                    parameter_index,
+                    operation,
+                } => {
+                    if let Some(primitive) = classify_parameter_operation(
+                        *operation,
+                        argument_families.get(parameter_index).copied(),
+                    ) {
+                        if !primitives.contains(&primitive) {
+                            primitives.push(primitive);
+                        }
+                    }
+                }
+                ParameterUse::Forward {
+                    parameter_index,
+                    callee,
+                    callee_parameter_index,
+                } => {
+                    if let Some(family) = argument_families.get(parameter_index).copied() {
+                        let forwarded_families = HashMap::from([(*callee_parameter_index, family)]);
+                        resolve_parameter_uses(
+                            callee,
+                            &forwarded_families,
+                            summaries,
+                            visiting,
+                            primitives,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    visiting.remove(&function);
 }
 
 fn classify_parameter_operation(
@@ -538,7 +618,7 @@ fn collect_parameter_summaries_recursive(
                                     }
                                 }
                             }
-                            uses.sort_by_key(|item| item.parameter_index);
+                            uses.sort();
                             uses.dedup();
                             if !uses.is_empty() {
                                 summaries.insert(name, uses);
@@ -808,18 +888,36 @@ fn collect_parameter_operations_recursive(
             node.child_by_field_name("arguments"),
         ) {
             let function_name = compact(node_text(function, source)).to_ascii_lowercase();
-            let first_argument = arguments
-                .named_child(0)
-                .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
-                .unwrap_or_default();
-            if aliases.contains(&first_argument) {
-                if let Some(operation) = parameter_operation_for_call(&function_name) {
-                    let use_summary = ParameterUse {
+            if let Some(operation) = parameter_operation_for_call(&function_name) {
+                let first_argument = arguments
+                    .named_child(0)
+                    .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                if simple_identifier(&first_argument).is_some_and(|name| aliases.contains(&name)) {
+                    let use_summary = ParameterUse::Operation {
                         parameter_index,
                         operation,
                     };
                     if !uses.contains(&use_summary) {
                         uses.push(use_summary);
+                    }
+                }
+            } else {
+                for argument_index in 0..arguments.named_child_count() {
+                    if let Some(argument) = arguments.named_child(argument_index) {
+                        let expression = compact(node_text(argument, source)).to_ascii_lowercase();
+                        if simple_identifier(&expression)
+                            .is_some_and(|name| aliases.contains(&name))
+                        {
+                            let use_summary = ParameterUse::Forward {
+                                parameter_index,
+                                callee: function_name.clone(),
+                                callee_parameter_index: argument_index,
+                            };
+                            if !uses.contains(&use_summary) {
+                                uses.push(use_summary);
+                            }
+                        }
                     }
                 }
             }
@@ -1974,6 +2072,84 @@ void caller(void) {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn propagates_context_family_through_multi_hop_helper_parameters() {
+        let source = r#"
+void encrypt_leaf(int flags, EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_encrypt_init(ctx);
+}
+
+void encrypt_middle(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_CTX *alias = ctx;
+    encrypt_leaf(0, alias);
+}
+
+void encrypt_outer(EVP_PKEY_CTX *ctx) {
+    encrypt_middle(ctx);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    encrypt_outer(ctx);
+}
+"#;
+
+        let findings = scan_file("multi_hop_parameter.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+        assert!(findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_outer")));
+    }
+
+    #[test]
+    fn propagates_context_family_through_multi_hop_helpers_across_files() {
+        let operations = r#"
+void sign_leaf(int flags, EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_sign_init(ctx);
+}
+"#;
+        let middle = r#"
+void sign_middle(EVP_PKEY_CTX *ctx) {
+    sign_leaf(0, ctx);
+}
+"#;
+        let outer = r#"
+void sign_outer(EVP_PKEY_CTX *ctx) {
+    sign_middle(ctx);
+}
+"#;
+        let caller = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    sign_outer(ctx);
+}
+"#;
+        let files = vec![
+            ("operations.c".to_string(), operations.to_string()),
+            ("middle.c".to_string(), middle.to_string()),
+            ("outer.c".to_string(), outer.to_string()),
+            ("caller.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert_eq!(
+            findings[3]
+                .iter()
+                .filter(|finding| finding.primitive == "ECDSA")
+                .count(),
+            1
+        );
+        assert!(findings[3]
+            .iter()
+            .any(|finding| finding.snippet.contains("sign_outer")));
     }
 
     #[test]
