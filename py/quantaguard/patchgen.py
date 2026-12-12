@@ -79,7 +79,7 @@ class PatchGenerator:
                     f"line {finding.line} is outside {finding.file} ({len(source_lines)} lines)"
                 )
             grouped[source_path][finding.line].append(recommendation)
-            display_names[source_path] = Path(finding.file).as_posix()
+            display_names[source_path] = source_path.relative_to(source_root.resolve()).as_posix()
 
         patches: list[str] = []
         for source_path, edits in sorted(grouped.items(), key=lambda item: str(item[0])):
