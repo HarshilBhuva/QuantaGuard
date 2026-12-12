@@ -116,9 +116,7 @@ def test_patch_rejects_invalid_line_number(tmp_path: Path, mapper: MigrationMapp
     source_root.mkdir()
     (source_root / "sample.rs").write_text("fn main() {}\n", encoding="utf-8")
     with pytest.raises(PatchGenerationError, match="outside"):
-        PatchGenerator(mapper).generate(
-            [make_finding(file="sample.rs", line=5)], source_root
-        )
+        PatchGenerator(mapper).generate([make_finding(file="sample.rs", line=5)], source_root)
 
 
 def test_markdown_report_distinguishes_rsa_encryption_and_signatures(
