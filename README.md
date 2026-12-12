@@ -16,7 +16,7 @@ and preparing reviewable migration guidance.
 | Python migration mapper | Implemented | Maps findings through the YAML primitive catalog |
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
-| Python source detector | Implemented | Tree-sitter AST detection for RSA, ECDH/X25519, and ECDSA APIs |
+| Python source detector | Implemented | Tree-sitter AST detection with import-aware, function-scoped context for RSA, ECDH/X25519, and ECDSA APIs |
 | C source detector | Implemented | Tree-sitter AST detection for OpenSSL RSA, ECDH, and ECDSA APIs |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
@@ -93,7 +93,7 @@ The Phase 6 workflow scans reproducible upstream snapshots:
 | pyca/cryptography | `a7e4d927512ac0a6b3a856d1b4263540b9e74eeb` |
 | Legrandin/pycryptodome | `e7da596859057e7e13b645c97c1506988c91f6f7` |
 
-The validated run produced **347 findings**: 79 ECDH, 55 ECDSA, 127 RSA key-generation/encryption, and 86 RSA-signature findings. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings include upstream tests and examples and must be reviewed in their protocol context.
+The function-scoped run produced **343 findings**: 78 ECDH, 55 ECDSA, 125 RSA key-generation/encryption, and 85 RSA-signature findings. The scanner now scopes import-derived crypto context to each function/class body to reduce unrelated `.exchange()` matches. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings include upstream tests and examples and must be reviewed in their protocol context.
 
 ## C/OpenSSL real-repository validation
 
@@ -114,4 +114,6 @@ The validated run produced **128 findings**: 65 RSA key/key-transport, 14 RSA-si
 5. **Complete:** end-to-end Rust validation against pinned RustCrypto and X25519 repositories.
 6. **Complete:** Tree-sitter Python detection for RSA, ECDH/X25519, and ECDSA APIs, validated against pinned real repositories.
 7. **Complete:** Tree-sitter C detection for OpenSSL RSA, ECDH, and ECDSA APIs, validated against pinned OpenSSL demos and tests.
-8. **Next:** improve cross-language precision with alias/type-flow analysis and protocol-context-aware migration recommendations.
+8. **Complete:** explicit RSA key-transport versus RSA-signature classification, with mapper decisions based on detector primitives rather than snippet text.
+9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
+10. **Next:** interprocedural alias/type-flow analysis and protocol-context-aware migration recommendations.
