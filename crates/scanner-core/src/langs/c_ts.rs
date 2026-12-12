@@ -555,6 +555,164 @@ fn collect_parameter_operations_recursive(
     context_variables: &mut HashSet<String>,
     uses: &mut Vec<ParameterUse>,
 ) {
+    if node.kind() == "if_statement" {
+        if let Some(condition) = node.child_by_field_name("condition") {
+            collect_parameter_operations_recursive(
+                condition,
+                source,
+                parameter_index,
+                aliases,
+                context_variables,
+                uses,
+            );
+        }
+
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let mut branch_aliases = Vec::new();
+        let mut branch_contexts = Vec::new();
+
+        if let Some(consequence) = node.child_by_field_name("consequence") {
+            let mut consequent_aliases = base_aliases.clone();
+            let mut consequent_contexts = base_context_variables.clone();
+            collect_parameter_operations_recursive(
+                consequence,
+                source,
+                parameter_index,
+                &mut consequent_aliases,
+                &mut consequent_contexts,
+                uses,
+            );
+            branch_aliases.push(consequent_aliases);
+            branch_contexts.push(consequent_contexts);
+        }
+
+        if let Some(alternative) = node.child_by_field_name("alternative") {
+            let mut alternative_aliases = base_aliases.clone();
+            let mut alternative_contexts = base_context_variables.clone();
+            collect_parameter_operations_recursive(
+                alternative,
+                source,
+                parameter_index,
+                &mut alternative_aliases,
+                &mut alternative_contexts,
+                uses,
+            );
+            branch_aliases.push(alternative_aliases);
+            branch_contexts.push(alternative_contexts);
+        } else {
+            branch_aliases.push(base_aliases);
+            branch_contexts.push(base_context_variables);
+        }
+
+        if !branch_aliases.is_empty() {
+            *aliases = intersect_states(&branch_aliases);
+            *context_variables = intersect_states(&branch_contexts);
+        }
+        return;
+    }
+
+    if matches!(
+        node.kind(),
+        "while_statement" | "for_statement" | "do_statement"
+    ) {
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let body = node.child_by_field_name("body");
+
+        for index in 0..node.child_count() {
+            if let Some(child) = node.child(index) {
+                let is_not_body = match body {
+                    Some(body) => body.id() != child.id(),
+                    None => true,
+                };
+                if is_not_body {
+                    let mut condition_aliases = base_aliases.clone();
+                    let mut condition_contexts = base_context_variables.clone();
+                    collect_parameter_operations_recursive(
+                        child,
+                        source,
+                        parameter_index,
+                        &mut condition_aliases,
+                        &mut condition_contexts,
+                        uses,
+                    );
+                }
+            }
+        }
+
+        let mut body_aliases = base_aliases.clone();
+        let mut body_contexts = base_context_variables.clone();
+        if let Some(body) = body {
+            collect_parameter_operations_recursive(
+                body,
+                source,
+                parameter_index,
+                &mut body_aliases,
+                &mut body_contexts,
+                uses,
+            );
+        }
+        *aliases = intersect_states(&[base_aliases, body_aliases]);
+        *context_variables = intersect_states(&[base_context_variables, body_contexts]);
+        return;
+    }
+
+    if node.kind() == "switch_statement" {
+        let base_aliases = aliases.clone();
+        let base_context_variables = context_variables.clone();
+        let body = node.child_by_field_name("body");
+        let mut branch_aliases = Vec::new();
+        let mut branch_contexts = Vec::new();
+        let mut has_default = false;
+
+        if let Some(body) = body {
+            for index in 0..body.named_child_count() {
+                if let Some(case_node) = body.named_child(index) {
+                    if case_node.kind() == "case_statement" {
+                        has_default |= node_text(case_node, source)
+                            .trim_start()
+                            .starts_with("default");
+                        let mut case_aliases = base_aliases.clone();
+                        let mut case_contexts = base_context_variables.clone();
+                        collect_parameter_operations_recursive(
+                            case_node,
+                            source,
+                            parameter_index,
+                            &mut case_aliases,
+                            &mut case_contexts,
+                            uses,
+                        );
+                        branch_aliases.push(case_aliases);
+                        branch_contexts.push(case_contexts);
+                    }
+                }
+            }
+
+            if branch_aliases.is_empty() {
+                let mut scan_aliases = base_aliases.clone();
+                let mut scan_contexts = base_context_variables.clone();
+                collect_parameter_operations_recursive(
+                    body,
+                    source,
+                    parameter_index,
+                    &mut scan_aliases,
+                    &mut scan_contexts,
+                    uses,
+                );
+            }
+        }
+
+        if !has_default {
+            branch_aliases.push(base_aliases);
+            branch_contexts.push(base_context_variables);
+        }
+        if !branch_aliases.is_empty() {
+            *aliases = intersect_states(&branch_aliases);
+            *context_variables = intersect_states(&branch_contexts);
+        }
+        return;
+    }
     if node.kind() == "declaration"
         && node_text(node, source)
             .to_ascii_lowercase()
@@ -584,8 +742,7 @@ fn collect_parameter_operations_recursive(
                     .to_ascii_lowercase();
                 if declaration.contains("evp_pkey_ctx") {
                     context_variables.insert(variable.clone());
-                    let aliases_parameter = value.kind() == "identifier"
-                        && aliases.contains(&node_text(value, source).trim().to_ascii_lowercase());
+                    let aliases_parameter = is_alias_expression(value, source, aliases);
                     if aliases_parameter {
                         aliases.insert(variable);
                     } else {
@@ -604,9 +761,7 @@ fn collect_parameter_operations_recursive(
             if left.kind() == "identifier" {
                 if let Some(variable) = find_identifier(left, source) {
                     if context_variables.contains(&variable) {
-                        let aliases_parameter = right.kind() == "identifier"
-                            && aliases
-                                .contains(&node_text(right, source).trim().to_ascii_lowercase());
+                        let aliases_parameter = is_alias_expression(right, source, aliases);
                         if aliases_parameter {
                             aliases.insert(variable);
                         } else {
@@ -654,6 +809,36 @@ fn collect_parameter_operations_recursive(
             );
         }
     }
+}
+
+fn is_alias_expression(expression: Node<'_>, source: &str, aliases: &HashSet<String>) -> bool {
+    match expression.kind() {
+        "identifier" => {
+            aliases.contains(&node_text(expression, source).trim().to_ascii_lowercase())
+        }
+        "parenthesized_expression" => expression
+            .named_child(0)
+            .is_some_and(|child| is_alias_expression(child, source, aliases)),
+        "conditional_expression" => {
+            let consequence = expression.child_by_field_name("consequence");
+            let alternative = expression.child_by_field_name("alternative");
+            matches!((consequence, alternative), (Some(left), Some(right))
+                if is_alias_expression(left, source, aliases)
+                    && is_alias_expression(right, source, aliases))
+        }
+        _ => false,
+    }
+}
+
+fn intersect_states(states: &[HashSet<String>]) -> HashSet<String> {
+    let Some(first) = states.first() else {
+        return HashSet::new();
+    };
+    first
+        .iter()
+        .filter(|value| states.iter().all(|state| state.contains(*value)))
+        .cloned()
+        .collect()
 }
 
 fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
@@ -1280,6 +1465,86 @@ void caller(void) {
         assert!(findings
             .iter()
             .any(|finding| finding.snippet.contains("encrypt_with_context")));
+    }
+
+    #[test]
+    fn joins_parameter_aliases_across_if_branches_conservatively() {
+        let source = r#"
+void encrypt_when_both_branches_alias(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias;
+    if (flag) {
+        alias = ctx;
+    } else {
+        alias = ctx;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_when_one_branch_aliases(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias;
+    if (flag) {
+        alias = ctx;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_when_all_switch_paths_alias(EVP_PKEY_CTX *ctx, int mode) {
+    EVP_PKEY_CTX *alias;
+    switch (mode) {
+    case 1:
+        alias = ctx;
+        break;
+    default:
+        alias = ctx;
+        break;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_with_ternary_alias(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = flag ? ctx : ctx;
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_with_ambiguous_ternary(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = flag ? ctx : NULL;
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_after_loop_reassignment(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = ctx;
+    while (flag) {
+        alias = NULL;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    encrypt_when_both_branches_alias(ctx, 1);
+    encrypt_when_one_branch_aliases(ctx, 1);
+    encrypt_when_all_switch_paths_alias(ctx, 1);
+    encrypt_with_ternary_alias(ctx, 1);
+    encrypt_with_ambiguous_ternary(ctx, 1);
+    encrypt_after_loop_reassignment(ctx, 1);
+}
+"#;
+
+        let findings = scan_file("branch_aliases.c", source).unwrap();
+        let rsa_findings = findings
+            .iter()
+            .filter(|finding| finding.primitive == "RSA")
+            .collect::<Vec<_>>();
+        assert_eq!(rsa_findings.len(), 3);
+        assert!(rsa_findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_when_both_branches_alias")));
+        assert!(rsa_findings.iter().any(|finding| finding
+            .snippet
+            .contains("encrypt_when_all_switch_paths_alias")));
+        assert!(rsa_findings
+            .iter()
+            .any(|finding| finding.snippet.contains("encrypt_with_ternary_alias")));
     }
 
     #[test]
