@@ -33,12 +33,18 @@ struct FunctionSummaries {
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
 }
 
+#[derive(Clone, Copy)]
+struct ContextBinding {
+    offset: usize,
+    family: Option<KeyFamily>,
+}
+
 #[derive(Clone)]
 struct CContext {
     rsa: bool,
     ecdh: bool,
     ecdsa: bool,
-    evp_contexts: HashMap<String, KeyFamily>,
+    evp_contexts: HashMap<String, Vec<ContextBinding>>,
 }
 
 impl CContext {
@@ -68,6 +74,99 @@ impl CContext {
             evp_contexts: HashMap::new(),
         }
     }
+}
+
+struct ContextResolver<'a> {
+    source: &'a str,
+    contexts: &'a HashMap<String, Vec<ContextBinding>>,
+    rsa_context: bool,
+    ecdh_context: bool,
+    ecdsa_context: bool,
+    function_summaries: &'a HashMap<String, HelperReturnSummary>,
+}
+
+impl ContextResolver<'_> {
+    fn family_for_value(&self, value: Node<'_>, byte_offset: usize) -> Option<KeyFamily> {
+        match value.kind() {
+            "identifier" => {
+                let name = node_text(value, self.source).trim().to_ascii_lowercase();
+                context_family_at(self.contexts, &name, byte_offset).or_else(|| {
+                    match self.function_summaries.get(&name).copied()? {
+                        HelperReturnSummary::Family(family) => Some(family),
+                        HelperReturnSummary::Parameter(_) => None,
+                    }
+                })
+            }
+            "call_expression" => {
+                if let Some(family) = family_from_initializer(
+                    &compact(node_text(value, self.source)).to_ascii_lowercase(),
+                    self.rsa_context,
+                    self.ecdh_context,
+                    self.ecdsa_context,
+                ) {
+                    return Some(family);
+                }
+                let function = value.child_by_field_name("function")?;
+                let helper = compact(node_text(function, self.source)).to_ascii_lowercase();
+                let summary = self.function_summaries.get(&helper).copied()?;
+                self.resolve_helper_summary(summary, value, byte_offset)
+            }
+            _ => family_from_initializer(
+                &compact(node_text(value, self.source)).to_ascii_lowercase(),
+                self.rsa_context,
+                self.ecdh_context,
+                self.ecdsa_context,
+            ),
+        }
+    }
+
+    fn resolve_helper_summary(
+        &self,
+        summary: HelperReturnSummary,
+        call: Node<'_>,
+        byte_offset: usize,
+    ) -> Option<KeyFamily> {
+        match summary {
+            HelperReturnSummary::Family(family) => Some(family),
+            HelperReturnSummary::Parameter(index) => {
+                let arguments = call.child_by_field_name("arguments")?;
+                let argument = arguments.named_child(index)?;
+                let expression = compact(node_text(argument, self.source)).to_ascii_lowercase();
+                family_from_argument(&expression).or_else(|| {
+                    if argument.kind() == "identifier" {
+                        context_family_at(self.contexts, &expression, byte_offset)
+                    } else {
+                        None
+                    }
+                })
+            }
+        }
+    }
+}
+
+fn insert_context_binding(
+    contexts: &mut HashMap<String, Vec<ContextBinding>>,
+    variable: String,
+    offset: usize,
+    family: Option<KeyFamily>,
+) {
+    contexts
+        .entry(variable)
+        .or_default()
+        .push(ContextBinding { offset, family });
+}
+
+fn context_family_at(
+    contexts: &HashMap<String, Vec<ContextBinding>>,
+    variable: &str,
+    byte_offset: usize,
+) -> Option<KeyFamily> {
+    contexts
+        .get(variable)?
+        .iter()
+        .filter(|binding| binding.offset <= byte_offset)
+        .max_by_key(|binding| binding.offset)?
+        .family
 }
 
 pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
@@ -252,6 +351,7 @@ fn visit_node(
                 &normalized_call,
                 &first_argument,
                 &local_context,
+                node.start_byte(),
             ) {
                 push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
@@ -267,6 +367,7 @@ fn visit_node(
                                     source,
                                     &local_context,
                                     &function_summaries.return_families,
+                                    node.start_byte(),
                                 )
                             });
                         if let Some(primitive) =
@@ -332,25 +433,17 @@ fn context_family_for_argument(
     source: &str,
     context: &CContext,
     function_summaries: &HashMap<String, HelperReturnSummary>,
+    byte_offset: usize,
 ) -> Option<KeyFamily> {
-    match argument.kind() {
-        "identifier" => {
-            let name = node_text(argument, source).trim().to_ascii_lowercase();
-            context.evp_contexts.get(&name).copied().or_else(|| {
-                match function_summaries.get(&name).copied()? {
-                    HelperReturnSummary::Family(family) => Some(family),
-                    HelperReturnSummary::Parameter(_) => None,
-                }
-            })
-        }
-        "call_expression" => {
-            let function = argument.child_by_field_name("function")?;
-            let name = compact(node_text(function, source)).to_ascii_lowercase();
-            let summary = function_summaries.get(&name).copied()?;
-            resolve_helper_return(summary, argument, source, &context.evp_contexts)
-        }
-        _ => None,
+    ContextResolver {
+        source,
+        contexts: &context.evp_contexts,
+        rsa_context: context.rsa,
+        ecdh_context: context.ecdh,
+        ecdsa_context: context.ecdsa,
+        function_summaries,
     }
+    .family_for_value(argument, byte_offset)
 }
 
 fn classify_parameter_operation(
@@ -603,7 +696,7 @@ fn parameter_operation_for_call(function: &str) -> Option<ParameterOperation> {
 fn collect_evp_contexts(
     node: Node<'_>,
     source: &str,
-    contexts: &mut HashMap<String, KeyFamily>,
+    contexts: &mut HashMap<String, Vec<ContextBinding>>,
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
@@ -615,27 +708,37 @@ fn collect_evp_contexts(
             node.child_by_field_name("value"),
         ) {
             if let Some(variable) = find_identifier(declarator, source) {
-                let initializer = compact(node_text(value, source)).to_ascii_lowercase();
-                if let Some(family) =
-                    family_from_initializer(&initializer, rsa_context, ecdh_context, ecdsa_context)
-                {
-                    contexts.insert(variable, family);
-                } else if value.kind() == "identifier" {
-                    let alias = node_text(value, source).trim().to_ascii_lowercase();
-                    if let Some(family) = contexts.get(&alias).copied() {
-                        contexts.insert(variable, family);
+                let family = ContextResolver {
+                    source,
+                    contexts,
+                    rsa_context,
+                    ecdh_context,
+                    ecdsa_context,
+                    function_summaries,
+                }
+                .family_for_value(value, node.start_byte());
+                insert_context_binding(contexts, variable, node.end_byte(), family);
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    let family = ContextResolver {
+                        source,
+                        contexts,
+                        rsa_context,
+                        ecdh_context,
+                        ecdsa_context,
+                        function_summaries,
                     }
-                } else if value.kind() == "call_expression" {
-                    if let Some(function) = value.child_by_field_name("function") {
-                        let helper = compact(node_text(function, source)).to_ascii_lowercase();
-                        if let Some(summary) = function_summaries.get(&helper).copied() {
-                            if let Some(family) =
-                                resolve_helper_return(summary, value, source, contexts)
-                            {
-                                contexts.insert(variable, family);
-                            }
-                        }
-                    }
+                    .family_for_value(right, node.start_byte());
+                    insert_context_binding(contexts, variable, node.end_byte(), family);
                 }
             }
         }
@@ -812,23 +915,6 @@ fn constructor_return_summary(
         .map(HelperReturnSummary::Parameter)
 }
 
-fn resolve_helper_return(
-    summary: HelperReturnSummary,
-    call: Node<'_>,
-    source: &str,
-    contexts: &HashMap<String, KeyFamily>,
-) -> Option<KeyFamily> {
-    match summary {
-        HelperReturnSummary::Family(family) => Some(family),
-        HelperReturnSummary::Parameter(index) => {
-            let arguments = call.child_by_field_name("arguments")?;
-            let argument = arguments.named_child(index)?;
-            let expression = compact(node_text(argument, source)).to_ascii_lowercase();
-            family_from_argument(&expression).or_else(|| contexts.get(&expression).copied())
-        }
-    }
-}
-
 fn find_node_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
     if node.kind() == kind {
         return Some(node);
@@ -897,6 +983,7 @@ fn classify_call(
     call: &str,
     first_argument: &str,
     context: &CContext,
+    byte_offset: usize,
 ) -> Option<(&'static str, Confidence)> {
     // Low-level RSA key creation, key generation, and encryption/decryption.
     if matches!(
@@ -930,7 +1017,7 @@ fn classify_call(
         return Some(("ECDSA", Confidence::High));
     }
 
-    let family = context.evp_contexts.get(first_argument).copied();
+    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
 
     // EVP key-context constructors establish the family for later operations;
     // creating the context alone is not reported as a cryptographic operation.
@@ -1052,6 +1139,78 @@ void crypto_operations(void) {
         assert!(findings
             .iter()
             .all(|finding| finding.language == Language::C));
+    }
+
+    #[test]
+    fn tracks_evp_contexts_initialized_by_assignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx;
+    EVP_PKEY_CTX *alias;
+    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+    alias = ctx;
+    EVP_PKEY_encrypt_init(alias);
+}
+"#;
+
+        let findings = scan_file("assignment_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn tracks_evp_context_family_across_reassignment_in_source_order() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+    EVP_PKEY_derive_init(ctx);
+}
+"#;
+
+        let findings = scan_file("reassigned_context.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_evp_context_family_after_unknown_reassignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_encrypt_init(ctx);
+    ctx = get_unclassified_context();
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+
+        let findings = scan_file("unknown_reassignment.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
     }
 
     #[test]
