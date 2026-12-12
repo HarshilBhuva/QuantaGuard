@@ -82,7 +82,7 @@ The Phase 5 workflow scans reproducible upstream snapshots:
 | RustCrypto/elliptic-curves | `42d76c29f2663c334b344ed75310259d09223a96` |
 | dalek-cryptography/x25519-dalek | `2ddda07333e5028698d8618428c783264ae38b40` |
 
-The validated run produced **61 findings** and a migration report grouping them into 16 ECDH, 23 ECDSA, 14 RSA key-transport, and 8 RSA-signature recommendations. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. These are static source-analysis findings and review annotations, not proof that any particular protocol can be migrated without compatibility work.
+The operation-aware run produced **91 findings**: 16 ECDH, 23 ECDSA, 14 RSA key-transport, and 38 RSA-signature findings. RSA signatures are now emitted explicitly by the Rust detector rather than inferred from snippet text. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. These are static source-analysis findings and review annotations, not proof that any particular protocol can be migrated without compatibility work.
 
 ## Python real-repository validation
 

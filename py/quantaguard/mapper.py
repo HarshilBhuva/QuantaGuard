@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,10 +30,6 @@ class Recommendation:
 
 class MigrationMapper:
     """Load the project's YAML mapping and resolve each scanner finding."""
-
-    _RSA_SIGNATURE_CALL = re.compile(
-        r"\.(?:sign|sign_with_rng|verify|verify_strict)\s*\(", re.IGNORECASE
-    )
 
     def __init__(self, mappings: dict[str, dict[str, str]]) -> None:
         self._mappings = {key.upper(): value for key, value in mappings.items()}
@@ -65,10 +60,9 @@ class MigrationMapper:
         return cls(normalized)
 
     def _mapping_key(self, finding: Finding) -> str:
-        primitive = finding.primitive.upper()
-        if primitive == "RSA" and self._RSA_SIGNATURE_CALL.search(finding.snippet):
-            return "RSA-SIGN"
-        return primitive
+        # Detectors assign the cryptographic role explicitly. Do not infer
+        # signatures from method-name substrings in snippets.
+        return finding.primitive.upper()
 
     def map_finding(self, finding: Finding) -> Recommendation:
         key = self._mapping_key(finding)

@@ -44,10 +44,18 @@ def test_rsa_key_transport_maps_to_ml_kem(mapper: MigrationMapper) -> None:
 
 
 def test_rsa_signatures_map_to_ml_dsa(mapper: MigrationMapper) -> None:
-    result = mapper.map_finding(make_finding(snippet="signing_key.sign(..)"))
+    result = mapper.map_finding(make_finding(primitive="RSA-SIGN", snippet="signing_key.sign(..)"))
     assert result.mapping_key == "RSA-SIGN"
     assert result.category == "SIG"
     assert result.replacement == "ML-DSA-65"
+
+
+def test_snippet_text_does_not_override_explicit_rsa_primitive(
+    mapper: MigrationMapper,
+) -> None:
+    result = mapper.map_finding(make_finding(primitive="RSA", snippet="private_key.sign(..)"))
+    assert result.mapping_key == "RSA"
+    assert result.replacement == "ML-KEM-768"
 
 
 def test_ecdh_recommends_hybrid_migration(mapper: MigrationMapper) -> None:
@@ -123,8 +131,8 @@ def test_markdown_report_distinguishes_rsa_encryption_and_signatures(
 ) -> None:
     recommendations = mapper.map_findings(
         [
-            make_finding(snippet="key.encrypt(..)"),
-            make_finding(snippet="key.sign(..)"),
+            make_finding(primitive="RSA", snippet="key.encrypt(..)"),
+            make_finding(primitive="RSA-SIGN", snippet="key.sign(..)"),
         ]
     )
     report = MarkdownReport.render(recommendations)
