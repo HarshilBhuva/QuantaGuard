@@ -402,10 +402,24 @@ fn visit_node(
                 .map(|argument| compact(node_text(argument, source)).to_ascii_lowercase())
                 .unwrap_or_default();
 
+            let first_argument_family = node
+                .child_by_field_name("arguments")
+                .and_then(|arguments| arguments.named_child(0))
+                .and_then(|argument| {
+                    context_family_for_argument(
+                        argument,
+                        source,
+                        &local_context,
+                        &function_summaries.return_families,
+                        node.start_byte(),
+                    )
+                });
+
             if let Some((primitive, confidence)) = classify_call(
                 &function_name,
                 &normalized_call,
                 &first_argument,
+                first_argument_family,
                 &local_context,
                 node.start_byte(),
             ) {
@@ -1562,6 +1576,7 @@ fn classify_call(
     function: &str,
     call: &str,
     first_argument: &str,
+    first_argument_family: Option<KeyFamily>,
     context: &CContext,
     byte_offset: usize,
 ) -> Option<(&'static str, Confidence)> {
@@ -1597,7 +1612,8 @@ fn classify_call(
         return Some(("ECDSA", Confidence::High));
     }
 
-    let family = context_family_at(&context.evp_contexts, first_argument, byte_offset);
+    let family = first_argument_family
+        .or_else(|| context_family_at(&context.evp_contexts, first_argument, byte_offset));
     let has_context_binding =
         has_context_binding_at(&context.evp_contexts, first_argument, byte_offset);
 
