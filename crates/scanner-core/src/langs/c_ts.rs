@@ -31,6 +31,13 @@ struct ParameterUse {
 struct FunctionSummaries {
     return_families: HashMap<String, HelperReturnSummary>,
     parameter_uses: HashMap<String, Vec<ParameterUse>>,
+    out_parameters: HashMap<String, Vec<OutParameterUse>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OutParameterUse {
+    parameter_index: usize,
+    family: KeyFamily,
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +195,13 @@ fn context_family_at(
 }
 
 pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
-    scan_file_with_project_summaries(file, source, &HashMap::new(), &HashMap::new())
+    scan_file_with_project_summaries(
+        file,
+        source,
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+    )
 }
 
 /// Scan a set of C translation units with summaries from uniquely classified
@@ -253,6 +266,35 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
         .into_iter()
         .filter_map(|(name, uses)| uses.map(|uses| (name, uses)))
         .collect::<HashMap<_, _>>();
+    let mut project_out_parameter_summaries: HashMap<String, Option<Vec<OutParameterUse>>> =
+        HashMap::new();
+
+    for (file, source) in files {
+        let tree = parse_c(source)?;
+        let context = CContext::from_source(file, source);
+        for (name, uses) in collect_out_parameter_summaries(
+            tree.root_node(),
+            source,
+            &project_summaries,
+            file,
+        ) {
+            match project_out_parameter_summaries.get(&name) {
+                Some(Some(existing)) if *existing != uses => {
+                    project_out_parameter_summaries.insert(name, None);
+                }
+                Some(Some(_)) | Some(None) => {}
+                None => {
+                    project_out_parameter_summaries.insert(name, Some(uses));
+                }
+            }
+        }
+        let _ = context;
+    }
+
+    let project_out_parameter_summaries = project_out_parameter_summaries
+        .into_iter()
+        .filter_map(|(name, uses)| uses.map(|uses| (name, uses)))
+        .collect::<HashMap<_, _>>();
 
     files
         .iter()
@@ -262,6 +304,7 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
                 source,
                 &project_summaries,
                 &project_parameter_summaries,
+                &project_out_parameter_summaries,
             )
         })
         .collect()
@@ -283,6 +326,7 @@ fn scan_file_with_project_summaries(
     source: &str,
     project_summaries: &HashMap<String, HelperReturnSummary>,
     project_parameter_summaries: &HashMap<String, Vec<ParameterUse>>,
+    project_out_parameter_summaries: &HashMap<String, Vec<OutParameterUse>>,
 ) -> anyhow::Result<Vec<Finding>> {
     let tree = parse_c(source)?;
     let context = CContext::from_source(file, source);
@@ -304,9 +348,17 @@ fn scan_file_with_project_summaries(
     }
     let mut parameter_summaries = project_parameter_summaries.clone();
     parameter_summaries.extend(collect_parameter_summaries(tree.root_node(), source));
+    let mut out_parameter_summaries = project_out_parameter_summaries.clone();
+    out_parameter_summaries.extend(collect_out_parameter_summaries(
+        tree.root_node(),
+        source,
+        &return_summaries,
+        file,
+    ));
     let function_summaries = FunctionSummaries {
         return_families: return_summaries,
         parameter_uses: parameter_summaries,
+        out_parameters: out_parameter_summaries,
     };
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
