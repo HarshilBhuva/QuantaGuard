@@ -44,9 +44,7 @@ class PatchGenerator:
 
     @staticmethod
     def _language_for_file(path: Path) -> str:
-        return {".rs": "rust", ".py": "python", ".c": "c", ".h": "c"}.get(
-            path.suffix.lower(), ""
-        )
+        return {".rs": "rust", ".py": "python", ".c": "c", ".h": "c"}.get(path.suffix.lower(), "")
 
     def _render_annotation(
         self, recommendation: Recommendation, source_line: str, language: str
