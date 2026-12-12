@@ -22,6 +22,11 @@ struct ParameterUse {
     operation: ParameterOperation,
 }
 
+struct FunctionSummaries {
+    return_families: HashMap<String, KeyFamily>,
+    parameter_uses: HashMap<String, Vec<ParameterUse>>,
+}
+
 #[derive(Clone)]
 struct CContext {
     rsa: bool,
@@ -158,15 +163,15 @@ fn scan_file_with_project_summaries(
 ) -> anyhow::Result<Vec<Finding>> {
     let tree = parse_c(source)?;
     let context = CContext::from_source(file, source);
-    let mut function_summaries = project_summaries.clone();
+    let mut return_summaries = project_summaries.clone();
     // Resolve same-file helper chains, with local definitions taking precedence.
     loop {
         let local_summaries =
-            collect_function_summaries(tree.root_node(), source, &function_summaries);
+            collect_function_summaries(tree.root_node(), source, &return_summaries);
         let mut changed = false;
         for (name, family) in local_summaries {
-            if function_summaries.get(&name).copied() != Some(family) {
-                function_summaries.insert(name, family);
+            if return_summaries.get(&name).copied() != Some(family) {
+                return_summaries.insert(name, family);
                 changed = true;
             }
         }
@@ -176,6 +181,10 @@ fn scan_file_with_project_summaries(
     }
     let mut parameter_summaries = project_parameter_summaries.clone();
     parameter_summaries.extend(collect_parameter_summaries(tree.root_node(), source));
+    let function_summaries = FunctionSummaries {
+        return_families: return_summaries,
+        parameter_uses: parameter_summaries,
+    };
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
     visit_node(
@@ -184,7 +193,6 @@ fn scan_file_with_project_summaries(
         source,
         &context,
         &function_summaries,
-        &parameter_summaries,
         &mut findings,
         &mut seen,
     );
@@ -197,8 +205,7 @@ fn visit_node(
     file: &str,
     source: &str,
     context: &CContext,
-    function_summaries: &HashMap<String, KeyFamily>,
-    parameter_summaries: &HashMap<String, Vec<ParameterUse>>,
+    function_summaries: &FunctionSummaries,
     findings: &mut Vec<Finding>,
     seen: &mut HashSet<(usize, String)>,
 ) {
@@ -219,7 +226,7 @@ fn visit_node(
             rsa_context,
             ecdh_context,
             ecdsa_context,
-            function_summaries,
+            &function_summaries.return_families,
         );
     }
 
@@ -243,7 +250,7 @@ fn visit_node(
                 push_finding(file, node, call_text, primitive, confidence, findings, seen);
             }
 
-            if let Some(uses) = parameter_summaries.get(&function_name) {
+            if let Some(uses) = function_summaries.parameter_uses.get(&function_name) {
                 if let Some(arguments) = node.child_by_field_name("arguments") {
                     for parameter_use in uses {
                         let family = arguments
@@ -253,7 +260,7 @@ fn visit_node(
                                     argument,
                                     source,
                                     &local_context,
-                                    function_summaries,
+                                    &function_summaries.return_families,
                                 )
                             });
                         if let Some(primitive) =
@@ -283,7 +290,6 @@ fn visit_node(
                 source,
                 &local_context,
                 function_summaries,
-                parameter_summaries,
                 findings,
                 seen,
             );
