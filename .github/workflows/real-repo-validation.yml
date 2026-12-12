@@ -1,9 +1,6 @@
 name: Real Repository Validation
 
 on:
-  push:
-    branches:
-      - 'feat/real-repo-validation'
   pull_request:
     branches:
       - main
