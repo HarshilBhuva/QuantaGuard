@@ -7,6 +7,7 @@ enum KeyFamily {
     Rsa,
     Ec,
     Dh,
+    Ambiguous,
 }
 
 #[derive(Clone)]
@@ -223,8 +224,15 @@ fn propagate_function_contexts(functions: &mut HashMap<String, FunctionInfo>) {
                         continue;
                     };
 
-                    if callee.context.evp_contexts.insert(parameter.clone(), family) != Some(family)
-                    {
+                    let existing = callee.context.evp_contexts.get(parameter).copied();
+                    let next = match existing {
+                        None => family,
+                        Some(current) if current == family => current,
+                        Some(KeyFamily::Ambiguous) => KeyFamily::Ambiguous,
+                        Some(_) => KeyFamily::Ambiguous,
+                    };
+                    if existing != Some(next) {
+                        callee.context.evp_contexts.insert(parameter.clone(), next);
                         changed = true;
                     }
                 }
@@ -506,7 +514,7 @@ fn classify_call(
     ) {
         return match family {
             Some(KeyFamily::Ec) => Some(("ECDH", Confidence::Medium)),
-            Some(KeyFamily::Dh) => None,
+            Some(KeyFamily::Dh | KeyFamily::Ambiguous) => None,
             _ if context.ecdh => Some(("ECDH", Confidence::Medium)),
             _ => None,
         };
