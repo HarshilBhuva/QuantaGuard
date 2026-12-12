@@ -81,9 +81,10 @@ fn collect_imports(node: Node<'_>, source: &str, imports: &mut PythonImports) {
         imports.rsa |= (import.contains("cryptography.hazmat.primitives.asymmetric")
             && import.contains("rsa"))
             || (import.contains("crypto.publickey") && import.contains("rsa"));
-        imports.ec_module |= import.contains("cryptography.hazmat.primitives.asymmetric")
-            && import.contains("ec");
-        imports.ecdsa_package |= import.contains("ecdsaimport") || import.starts_with("importecdsa");
+        imports.ec_module |=
+            import.contains("cryptography.hazmat.primitives.asymmetric") && import.contains("ec");
+        imports.ecdsa_package |=
+            import.contains("ecdsaimport") || import.starts_with("importecdsa");
     }
 
     for index in 0..node.child_count() {
@@ -140,15 +141,7 @@ fn visit_node(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            visit_node(
-                child,
-                file,
-                source,
-                &local_context,
-                imports,
-                findings,
-                seen,
-            );
+            visit_node(child, file, source, &local_context, imports, findings, seen);
         }
     }
 }
@@ -347,7 +340,8 @@ def unrelated():
         assert_eq!(ecdsa_findings.len(), 2);
         assert!(ecdsa_findings
             .iter()
-            .all(|finding| finding.snippet.contains("signing_key") || finding.snippet.contains("SigningKey")));
+            .all(|finding| finding.snippet.contains("signing_key")
+                || finding.snippet.contains("SigningKey")));
     }
 
     #[test]
