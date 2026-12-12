@@ -17,7 +17,7 @@ and preparing reviewable migration guidance.
 | Python report renderer | Implemented | Produces per-finding Markdown migration reports |
 | Python patch generator | Implemented | Produces review-only unified diffs with advisory annotations |
 | Python source detector | Implemented | Tree-sitter AST detection with import-aware, function-scoped context for RSA, ECDH/X25519, and ECDSA APIs |
-| C source detector | Implemented | Tree-sitter AST detection with local EVP_PKEY_CTX family tracking for RSA, ECDH, and ECDSA |
+| C source detector | Implemented | Tree-sitter AST detection with local aliases, cross-file helper-return summaries, and parameterized EVP constructor-family tracking for RSA, ECDH, and ECDSA |
 | PQC benchmark harness | Implemented | Reproducible RSA-2048, P-256, ML-KEM-768, and ML-DSA-65 primitive benchmarks |
 
 ## Architecture
@@ -118,4 +118,4 @@ The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-sign
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
 10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
 11. **Complete:** per-primitive protocol considerations and compatibility gates for KEM, signature, and hybrid key-agreement migrations.
-12. **Next:** interprocedural alias/type-flow analysis across helper functions and files.
+12. **In progress:** interprocedural C/OpenSSL alias/type-flow analysis. Implemented so far: same-file and cross-file helper-return summaries, transitive helper-return chains, and parameterized `EVP_PKEY_CTX_new_id` / `EVP_PKEY_CTX_new_from_name` family selection. Remaining work: pointer-parameter propagation into helper operations, reassignment/control-flow joins, and conservative handling of ambiguous call graphs.
