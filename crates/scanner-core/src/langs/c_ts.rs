@@ -77,7 +77,7 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
 /// Scan a set of C translation units with summaries from uniquely classified
 /// helper definitions. Conflicting helper names are excluded rather than guessed.
 pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
-    let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
+    let mut project_summaries: HashMap<String, Option<HelperReturnSummary>> = HashMap::new();
 
     loop {
         let known_summaries = project_summaries
@@ -164,12 +164,12 @@ fn parse_c(source: &str) -> anyhow::Result<tree_sitter::Tree> {
 fn scan_file_with_project_summaries(
     file: &str,
     source: &str,
-    project_summaries: &HashMap<String, KeyFamily>,
+    project_summaries: &HashMap<String, HelperReturnSummary>,
     project_parameter_summaries: &HashMap<String, Vec<ParameterUse>>,
 ) -> anyhow::Result<Vec<Finding>> {
     let tree = parse_c(source)?;
     let context = CContext::from_source(file, source);
-    let mut return_summaries = project_summaries.clone();
+    let mut return_summaries: HashMap<String, HelperReturnSummary> = project_summaries.clone();
     // Resolve same-file helper chains, with local definitions taking precedence.
     loop {
         let local_summaries =
@@ -331,7 +331,7 @@ fn context_family_for_argument(
     argument: Node<'_>,
     source: &str,
     context: &CContext,
-    function_summaries: &HashMap<String, KeyFamily>,
+    function_summaries: &HashMap<String, HelperReturnSummary>,
 ) -> Option<KeyFamily> {
     match argument.kind() {
         "identifier" => {
@@ -656,7 +656,7 @@ fn collect_evp_contexts(
 fn collect_function_summaries(
     root: Node<'_>,
     source: &str,
-    known_summaries: &HashMap<String, KeyFamily>,
+    known_summaries: &HashMap<String, HelperReturnSummary>,
 ) -> HashMap<String, KeyFamily> {
     let mut summaries = HashMap::new();
     collect_function_summaries_recursive(root, source, known_summaries, &mut summaries);
