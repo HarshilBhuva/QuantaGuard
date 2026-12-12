@@ -336,16 +336,20 @@ fn context_family_for_argument(
     match argument.kind() {
         "identifier" => {
             let name = node_text(argument, source).trim().to_ascii_lowercase();
-            context
-                .evp_contexts
-                .get(&name)
-                .copied()
-                .or_else(|| function_summaries.get(&name).copied())
+            context.evp_contexts.get(&name).copied().or_else(|| {
+                match function_summaries.get(&name).copied() {
+                    Some(HelperReturnSummary::Family(family)) => Some(family),
+                    Some(HelperReturnSummary::Parameter(_)) | None => None,
+                }
+            })
         }
         "call_expression" => argument
             .child_by_field_name("function")
             .map(|function| compact(node_text(function, source)).to_ascii_lowercase())
-            .and_then(|name| function_summaries.get(&name).copied()),
+            .and_then(|name| function_summaries.get(&name).copied())
+            .and_then(|summary| {
+                resolve_helper_return(summary, argument, source, &context.evp_contexts)
+            }),
         _ => None,
     }
 }
