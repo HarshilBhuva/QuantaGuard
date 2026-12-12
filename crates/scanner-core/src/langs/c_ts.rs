@@ -98,9 +98,7 @@ impl ContextResolver<'_> {
                 }
                 value
                     .child_by_field_name("function")
-                    .map(|function| {
-                        compact(node_text(function, self.source)).to_ascii_lowercase()
-                    })
+                    .map(|function| compact(node_text(function, self.source)).to_ascii_lowercase())
                     .and_then(|name| self.function_summaries.get(&name).copied())
             }
             _ => family_from_initializer(
