@@ -136,12 +136,22 @@ impl ContextResolver<'_> {
                 let summary = self.function_summaries.get(&helper).copied()?;
                 self.resolve_helper_summary(summary, value, byte_offset)
             }
-            _ => family_from_initializer(
-                &compact(node_text(value, self.source)).to_ascii_lowercase(),
-                self.rsa_context,
-                self.ecdh_context,
-                self.ecdsa_context,
-            ),
+            _ => {
+                let expression = compact(node_text(value, self.source));
+                if expression.starts_with('&') || expression.starts_with('*') {
+                    value
+                        .named_child(0)
+                        .filter(|target| target.kind() == "identifier")
+                        .and_then(|target| self.family_for_value(target, byte_offset))
+                } else {
+                    family_from_initializer(
+                        &expression.to_ascii_lowercase(),
+                        self.rsa_context,
+                        self.ecdh_context,
+                        self.ecdsa_context,
+                    )
+                }
+            },
         }
     }
 
