@@ -40,11 +40,18 @@ struct ContextBinding {
 }
 
 #[derive(Clone)]
+struct FunctionPointerBinding {
+    offset: usize,
+    target: Option<String>,
+}
+
+#[derive(Clone)]
 struct CContext {
     rsa: bool,
     ecdh: bool,
     ecdsa: bool,
     evp_contexts: HashMap<String, Vec<ContextBinding>>,
+    function_pointers: HashMap<String, Vec<FunctionPointerBinding>>,
 }
 
 impl CContext {
@@ -72,6 +79,7 @@ impl CContext {
                         || normalized.contains("evp_pkey_sign")
                         || normalized.contains("evp_pkey_verify"))),
             evp_contexts: HashMap::new(),
+            function_pointers: HashMap::new(),
         }
     }
 }
@@ -343,11 +351,22 @@ fn visit_node(
             ecdsa_context,
             &function_summaries.return_families,
         );
+        collect_function_pointers(node, source, &mut local_context.function_pointers);
     }
 
     if node.kind() == "call_expression" {
         if let Some(function) = node.child_by_field_name("function") {
-            let function_name = compact(node_text(function, source)).to_ascii_lowercase();
+            let original_function_name = compact(node_text(function, source)).to_ascii_lowercase();
+            let function_name = if function.kind() == "identifier" {
+                function_pointer_target_at(
+                    &local_context.function_pointers,
+                    &original_function_name,
+                    node.start_byte(),
+                )
+                .unwrap_or(original_function_name)
+            } else {
+                original_function_name
+            };
             let call_text = node_text(node, source).trim();
             let normalized_call = compact(call_text).to_ascii_lowercase();
             let first_argument = node
@@ -926,6 +945,94 @@ fn append_context_events(
             );
         }
     }
+}
+
+fn collect_function_pointers(
+    node: Node<'_>,
+    source: &str,
+    bindings: &mut HashMap<String, Vec<FunctionPointerBinding>>,
+) {
+    if node.kind() == "init_declarator" {
+        if let (Some(declarator), Some(value)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("value"),
+        ) {
+            if find_node_kind(declarator, "function_declarator").is_some() {
+                if let Some(variable) = find_identifier(declarator, source) {
+                    let target = function_pointer_value(value, source, bindings, node.start_byte());
+                    insert_function_pointer_binding(bindings, variable, node.end_byte(), target);
+                }
+            }
+        }
+    }
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if left.kind() == "identifier" {
+                if let Some(variable) = find_identifier(left, source) {
+                    if bindings.contains_key(&variable) {
+                        let target =
+                            function_pointer_value(right, source, bindings, node.start_byte());
+                        insert_function_pointer_binding(
+                            bindings,
+                            variable,
+                            node.end_byte(),
+                            target,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_function_pointers(child, source, bindings);
+        }
+    }
+}
+
+fn function_pointer_value(
+    value: Node<'_>,
+    source: &str,
+    bindings: &HashMap<String, Vec<FunctionPointerBinding>>,
+    byte_offset: usize,
+) -> Option<String> {
+    if value.kind() != "identifier" {
+        return None;
+    }
+
+    let name = node_text(value, source).trim().to_ascii_lowercase();
+    function_pointer_target_at(bindings, &name, byte_offset).or(Some(name))
+}
+
+fn insert_function_pointer_binding(
+    bindings: &mut HashMap<String, Vec<FunctionPointerBinding>>,
+    variable: String,
+    offset: usize,
+    target: Option<String>,
+) {
+    bindings
+        .entry(variable)
+        .or_default()
+        .push(FunctionPointerBinding { offset, target });
+}
+
+fn function_pointer_target_at(
+    bindings: &HashMap<String, Vec<FunctionPointerBinding>>,
+    variable: &str,
+    byte_offset: usize,
+) -> Option<String> {
+    bindings
+        .get(variable)?
+        .iter()
+        .filter(|binding| binding.offset <= byte_offset)
+        .max_by_key(|binding| binding.offset)?
+        .target
+        .clone()
 }
 
 fn collect_evp_contexts(
@@ -1580,6 +1687,45 @@ void caller(int condition) {
                 .count(),
             1
         );
+        assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
+    }
+
+    #[test]
+    fn resolves_openssl_calls_through_local_function_pointers() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    int (*encrypt_fn)(EVP_PKEY_CTX *, unsigned char *, size_t *, const unsigned char *, size_t) =
+        EVP_PKEY_encrypt;
+    int (*encrypt_alias)(EVP_PKEY_CTX *, unsigned char *, size_t *, const unsigned char *, size_t) =
+        encrypt_fn;
+    encrypt_alias(ctx, output, &output_len, input, input_len);
+}
+"#;
+
+        let findings = scan_file("function_pointer.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalidates_function_pointer_target_after_unknown_reassignment() {
+        let source = r#"
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    int (*encrypt_fn)(EVP_PKEY_CTX *, unsigned char *, size_t *, const unsigned char *, size_t) =
+        EVP_PKEY_encrypt;
+    encrypt_fn = get_encrypt_callback();
+    encrypt_fn(ctx, output, &output_len, input, input_len);
+}
+"#;
+
+        let findings = scan_file("function_pointer_reassigned.c", source).unwrap();
         assert!(!findings.iter().any(|finding| finding.primitive == "RSA"));
     }
 
