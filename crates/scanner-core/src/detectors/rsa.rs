@@ -173,7 +173,12 @@ mod tests {
             .filter(|finding| finding.confidence == Confidence::Medium)
             .collect();
 
-        assert_eq!(method_findings.len(), 2);
+        assert_eq!(
+            method_findings.len(),
+            2,
+            "detected method calls: {:?}",
+            method_findings.iter().map(|finding| &finding.snippet).collect::<Vec<_>>()
+        );
         assert!(method_findings
             .iter()
             .any(|finding| finding.snippet.starts_with("public_key.encrypt")));
