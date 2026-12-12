@@ -714,13 +714,11 @@ fn collect_parameter_operations_recursive(
     }
 }
 
-fn is_alias_expression(
-    expression: Node<'_>,
-    source: &str,
-    aliases: &HashSet<String>,
-) -> bool {
+fn is_alias_expression(expression: Node<'_>, source: &str, aliases: &HashSet<String>) -> bool {
     match expression.kind() {
-        "identifier" => aliases.contains(&node_text(expression, source).trim().to_ascii_lowercase()),
+        "identifier" => {
+            aliases.contains(&node_text(expression, source).trim().to_ascii_lowercase())
+        }
         "parenthesized_expression" => expression
             .named_child(0)
             .is_some_and(|child| is_alias_expression(child, source, aliases)),
@@ -1378,9 +1376,9 @@ void caller(void) {
         assert!(rsa_findings
             .iter()
             .any(|finding| finding.snippet.contains("encrypt_when_both_branches_alias")));
-        assert!(rsa_findings
-            .iter()
-            .any(|finding| finding.snippet.contains("encrypt_when_all_switch_paths_alias")));
+        assert!(rsa_findings.iter().any(|finding| finding
+            .snippet
+            .contains("encrypt_when_all_switch_paths_alias")));
         assert!(rsa_findings
             .iter()
             .any(|finding| finding.snippet.contains("encrypt_with_ternary_alias")));
