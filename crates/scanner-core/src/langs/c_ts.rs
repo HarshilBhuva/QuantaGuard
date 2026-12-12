@@ -833,6 +833,84 @@ void evp_operations(void) {
     }
 
     #[test]
+    fn propagates_helper_return_families_through_parameters_and_wrappers() {
+        let source = r#"
+EVP_PKEY_CTX *make_rsa_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+
+EVP_PKEY_CTX *make_ec_context(void) {
+    return EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+}
+
+EVP_PKEY_CTX *make_dh_context(void) {
+    return EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
+}
+
+void encrypt_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_encrypt_init(ctx);
+    EVP_PKEY_encrypt(ctx, output, &output_len, input, input_len);
+}
+
+void encrypt_wrapper(EVP_PKEY_CTX *ctx) {
+    encrypt_helper(ctx);
+}
+
+void sign_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_sign_init(ctx);
+    EVP_PKEY_sign(ctx, signature, &signature_len, digest, digest_len);
+}
+
+void ecdh_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
+}
+
+void dh_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
+}
+
+void ambiguous_derive_helper(EVP_PKEY_CTX *ctx) {
+    EVP_PKEY_derive_init(ctx);
+    EVP_PKEY_derive(ctx, secret, &secret_len);
+}
+
+void caller(void) {
+    encrypt_wrapper(make_rsa_context());
+    sign_helper(make_rsa_context());
+    ecdh_helper(make_ec_context());
+    dh_helper(make_dh_context());
+    ambiguous_derive_helper(make_ec_context());
+    ambiguous_derive_helper(make_dh_context());
+}
+"#;
+
+        let findings = scan_file("helper_parameter_flow.c", source).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            2
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "RSA-SIGN")
+                .count(),
+            2
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.primitive == "ECDH")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn resolves_evp_context_family_returned_by_local_helper() {
         let source = r#"
 EVP_PKEY_CTX *make_rsa_context(void) {
