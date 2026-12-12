@@ -326,6 +326,9 @@ void finite_field_dh(void) {
         assert!(!findings
             .iter()
             .any(|finding| finding.snippet.contains("EVP_PKEY_CTX_new_from_pkey")));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.snippet.contains("EVP_PKEY_derive(ctx, secret")));
     }
 
     #[test]
