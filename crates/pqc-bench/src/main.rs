@@ -6,10 +6,12 @@
 
 use anyhow::{anyhow, Context, Result};
 use clap::Parser;
-use p256::ecdsa::signature::{Signer as P256Signer, Verifier as P256Verifier};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
-use p256::ecdsa::{Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey};
 use p256::ecdh::diffie_hellman;
+use p256::ecdsa::signature::{Signer as P256Signer, Verifier as P256Verifier};
+use p256::ecdsa::{
+    Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
+};
+use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
 use rand::rngs::OsRng;
 use rsa::oaep::Oaep;
@@ -29,7 +31,10 @@ const MESSAGE: &[u8] = b"QuantaGuard PQC benchmark message - fixed input for rep
 const RSA_BITS: usize = 2048;
 
 #[derive(Debug, Parser)]
-#[command(name = "pqc-bench", about = "Compare classical cryptographic operations with ML-KEM and ML-DSA")]
+#[command(
+    name = "pqc-bench",
+    about = "Compare classical cryptographic operations with ML-KEM and ML-DSA"
+)]
 struct Args {
     /// Number of timed samples per operation.
     #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(usize).range(1..))]
@@ -110,32 +115,46 @@ impl BenchmarkSuite {
 
         artifact_sizes_bytes.insert("rsa_2048.modulus".into(), rsa_public.size());
         artifact_sizes_bytes.insert("rsa_2048.oaep_ciphertext".into(), rsa_ciphertext.len());
-        artifact_sizes_bytes.insert("rsa_2048.pss_signature".into(), rsa_signature.as_ref().len());
+        artifact_sizes_bytes.insert(
+            "rsa_2048.pss_signature".into(),
+            rsa_signature.as_ref().len(),
+        );
 
         results.push(self.measure("classical-kem", "RSA-2048", "keygen", || {
             let pair = RsaPrivateKey::new(&mut OsRng, RSA_BITS)?;
             black_box(pair);
             Ok(())
         })?);
-        results.push(self.measure("classical-kem", "RSA-2048-OAEP-SHA256", "encrypt", || {
-            let ciphertext = rsa_public.encrypt(&mut OsRng, Oaep::new::<Sha256>(), MESSAGE)?;
-            black_box(ciphertext);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-kem", "RSA-2048-OAEP-SHA256", "decrypt", || {
-            let plaintext = rsa_private.decrypt(Oaep::new::<Sha256>(), &rsa_ciphertext)?;
-            black_box(plaintext);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-signature", "RSA-2048-PSS-SHA256", "sign", || {
-            let signature = rsa_signing.sign_with_rng(&mut OsRng, MESSAGE);
-            black_box(signature);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-signature", "RSA-2048-PSS-SHA256", "verify", || {
-            rsa_verifying.verify(MESSAGE, &rsa_signature)?;
-            Ok(())
-        })?);
+        results.push(
+            self.measure("classical-kem", "RSA-2048-OAEP-SHA256", "encrypt", || {
+                let ciphertext = rsa_public.encrypt(&mut OsRng, Oaep::new::<Sha256>(), MESSAGE)?;
+                black_box(ciphertext);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("classical-kem", "RSA-2048-OAEP-SHA256", "decrypt", || {
+                let plaintext = rsa_private.decrypt(Oaep::new::<Sha256>(), &rsa_ciphertext)?;
+                black_box(plaintext);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("classical-signature", "RSA-2048-PSS-SHA256", "sign", || {
+                let signature = rsa_signing.sign_with_rng(&mut OsRng, MESSAGE);
+                black_box(signature);
+                Ok(())
+            })?,
+        );
+        results.push(self.measure(
+            "classical-signature",
+            "RSA-2048-PSS-SHA256",
+            "verify",
+            || {
+                rsa_verifying.verify(MESSAGE, &rsa_signature)?;
+                Ok(())
+            },
+        )?);
 
         // P-256 ECDH and ECDSA.
         let alice_secret = P256SecretKey::random(&mut OsRng);
@@ -150,7 +169,10 @@ impl BenchmarkSuite {
             "p256.public_key_uncompressed".into(),
             alice_public.to_encoded_point(false).as_bytes().len(),
         );
-        artifact_sizes_bytes.insert("p256.ecdsa_signature".into(), ecdsa_signature.to_bytes().len());
+        artifact_sizes_bytes.insert(
+            "p256.ecdsa_signature".into(),
+            ecdsa_signature.to_bytes().len(),
+        );
         artifact_sizes_bytes.insert("p256.ecdh_shared_secret".into(), 32);
 
         results.push(self.measure("classical-kem", "P-256-ECDH", "keygen", || {
@@ -158,30 +180,43 @@ impl BenchmarkSuite {
             black_box(P256PublicKey::from(&secret));
             Ok(())
         })?);
-        results.push(self.measure("classical-kem", "P-256-ECDH", "derive_shared_secret", || {
-            let shared = diffie_hellman(alice_secret.to_nonzero_scalar(), bob_public.as_affine());
-            black_box(shared);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-signature", "P-256-ECDSA", "keygen", || {
-            let key = P256SigningKey::random(&mut OsRng);
-            black_box(key);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-signature", "P-256-ECDSA", "sign", || {
-            let signature: P256Signature = ecdsa_signing.sign(MESSAGE);
-            black_box(signature);
-            Ok(())
-        })?);
-        results.push(self.measure("classical-signature", "P-256-ECDSA", "verify", || {
-            ecdsa_verifying.verify(MESSAGE, &ecdsa_signature)?;
-            Ok(())
-        })?);
+        results.push(self.measure(
+            "classical-kem",
+            "P-256-ECDH",
+            "derive_shared_secret",
+            || {
+                let shared =
+                    diffie_hellman(alice_secret.to_nonzero_scalar(), bob_public.as_affine());
+                black_box(shared);
+                Ok(())
+            },
+        )?);
+        results.push(
+            self.measure("classical-signature", "P-256-ECDSA", "keygen", || {
+                let key = P256SigningKey::random(&mut OsRng);
+                black_box(key);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("classical-signature", "P-256-ECDSA", "sign", || {
+                let signature: P256Signature = ecdsa_signing.sign(MESSAGE);
+                black_box(signature);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("classical-signature", "P-256-ECDSA", "verify", || {
+                ecdsa_verifying.verify(MESSAGE, &ecdsa_signature)?;
+                Ok(())
+            })?,
+        );
 
         // ML-KEM-768.
         let kem = oqs::kem::Kem::new(oqs::kem::Algorithm::MlKem768)
             .map_err(|error| anyhow!("ML-KEM-768 is unavailable in this liboqs build: {error}"))?;
-        let (kem_public, kem_secret) = kem.keypair().context("creating ML-KEM-768 setup keypair")?;
+        let (kem_public, kem_secret) =
+            kem.keypair().context("creating ML-KEM-768 setup keypair")?;
         let (kem_ciphertext, kem_shared_secret) = kem
             .encapsulate(&kem_public)
             .context("creating ML-KEM-768 setup ciphertext")?;
@@ -189,56 +224,78 @@ impl BenchmarkSuite {
             .decapsulate(&kem_secret, &kem_ciphertext)
             .context("checking ML-KEM-768 decapsulation")?;
         if kem_shared_secret != decapsulated_secret {
-            return Err(anyhow!("ML-KEM-768 encapsulation/decapsulation self-check failed"));
+            return Err(anyhow!(
+                "ML-KEM-768 encapsulation/decapsulation self-check failed"
+            ));
         }
 
         artifact_sizes_bytes.insert("ml_kem_768.public_key".into(), kem.length_public_key());
         artifact_sizes_bytes.insert("ml_kem_768.secret_key".into(), kem.length_secret_key());
         artifact_sizes_bytes.insert("ml_kem_768.ciphertext".into(), kem.length_ciphertext());
-        artifact_sizes_bytes.insert("ml_kem_768.shared_secret".into(), kem.length_shared_secret());
+        artifact_sizes_bytes.insert(
+            "ml_kem_768.shared_secret".into(),
+            kem.length_shared_secret(),
+        );
 
-        results.push(self.measure("post-quantum-kem", "ML-KEM-768", "keygen", || {
-            let pair = kem.keypair()?;
-            black_box(pair);
-            Ok(())
-        })?);
-        results.push(self.measure("post-quantum-kem", "ML-KEM-768", "encapsulate", || {
-            let encapsulated = kem.encapsulate(&kem_public)?;
-            black_box(encapsulated);
-            Ok(())
-        })?);
-        results.push(self.measure("post-quantum-kem", "ML-KEM-768", "decapsulate", || {
-            let shared = kem.decapsulate(&kem_secret, &kem_ciphertext)?;
-            black_box(shared);
-            Ok(())
-        })?);
+        results.push(
+            self.measure("post-quantum-kem", "ML-KEM-768", "keygen", || {
+                let pair = kem.keypair()?;
+                black_box(pair);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("post-quantum-kem", "ML-KEM-768", "encapsulate", || {
+                let encapsulated = kem.encapsulate(&kem_public)?;
+                black_box(encapsulated);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("post-quantum-kem", "ML-KEM-768", "decapsulate", || {
+                let shared = kem.decapsulate(&kem_secret, &kem_ciphertext)?;
+                black_box(shared);
+                Ok(())
+            })?,
+        );
 
         // ML-DSA-65.
         let mldsa = oqs::sig::Sig::new(oqs::sig::Algorithm::MlDsa65)
             .map_err(|error| anyhow!("ML-DSA-65 is unavailable in this liboqs build: {error}"))?;
-        let (mldsa_public, mldsa_secret) = mldsa.keypair().context("creating ML-DSA-65 setup keypair")?;
-        let mldsa_signature = mldsa.sign(MESSAGE, &mldsa_secret).context("creating ML-DSA-65 setup signature")?;
-        mldsa.verify(MESSAGE, &mldsa_signature, &mldsa_public)
+        let (mldsa_public, mldsa_secret) = mldsa
+            .keypair()
+            .context("creating ML-DSA-65 setup keypair")?;
+        let mldsa_signature = mldsa
+            .sign(MESSAGE, &mldsa_secret)
+            .context("creating ML-DSA-65 setup signature")?;
+        mldsa
+            .verify(MESSAGE, &mldsa_signature, &mldsa_public)
             .context("checking ML-DSA-65 signature verification")?;
 
         artifact_sizes_bytes.insert("ml_dsa_65.public_key".into(), mldsa.length_public_key());
         artifact_sizes_bytes.insert("ml_dsa_65.secret_key".into(), mldsa.length_secret_key());
         artifact_sizes_bytes.insert("ml_dsa_65.signature".into(), mldsa_signature.as_ref().len());
 
-        results.push(self.measure("post-quantum-signature", "ML-DSA-65", "keygen", || {
-            let pair = mldsa.keypair()?;
-            black_box(pair);
-            Ok(())
-        })?);
-        results.push(self.measure("post-quantum-signature", "ML-DSA-65", "sign", || {
-            let signature = mldsa.sign(MESSAGE, &mldsa_secret)?;
-            black_box(signature);
-            Ok(())
-        })?);
-        results.push(self.measure("post-quantum-signature", "ML-DSA-65", "verify", || {
-            mldsa.verify(MESSAGE, &mldsa_signature, &mldsa_public)?;
-            Ok(())
-        })?);
+        results.push(
+            self.measure("post-quantum-signature", "ML-DSA-65", "keygen", || {
+                let pair = mldsa.keypair()?;
+                black_box(pair);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("post-quantum-signature", "ML-DSA-65", "sign", || {
+                let signature = mldsa.sign(MESSAGE, &mldsa_secret)?;
+                black_box(signature);
+                Ok(())
+            })?,
+        );
+        results.push(
+            self.measure("post-quantum-signature", "ML-DSA-65", "verify", || {
+                mldsa.verify(MESSAGE, &mldsa_signature, &mldsa_public)?;
+                Ok(())
+            })?,
+        );
 
         let timestamp_unix_seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -306,7 +363,11 @@ impl BenchmarkSuite {
             p95_ns,
             min_ns: *samples.first().unwrap_or(&0),
             max_ns: *samples.last().unwrap_or(&0),
-            operations_per_second: if mean_ns > 0.0 { 1_000_000_000.0 / mean_ns } else { 0.0 },
+            operations_per_second: if mean_ns > 0.0 {
+                1_000_000_000.0 / mean_ns
+            } else {
+                0.0
+            },
         })
     }
 }
@@ -323,17 +384,17 @@ fn print_summary(report: &BenchmarkReport) {
     println!("QuantaGuard classical vs PQC benchmark");
     println!(
         "Host: {} / {} ({} logical CPUs)",
-        report.system.operating_system,
-        report.system.architecture,
-        report.system.logical_cpus
+        report.system.operating_system, report.system.architecture, report.system.logical_cpus
     );
     println!(
         "Samples: {} per operation, {} warm-up",
-        report.configuration.iterations,
-        report.configuration.warmup
+        report.configuration.iterations, report.configuration.warmup
     );
     println!();
-    println!("{:<25} {:<24} {:<22} {:>12} {:>12}", "Family", "Algorithm", "Operation", "Median µs", "P95 µs");
+    println!(
+        "{:<25} {:<24} {:<22} {:>12} {:>12}",
+        "Family", "Algorithm", "Operation", "Median µs", "P95 µs"
+    );
     println!("{}", "-".repeat(99));
     for result in &report.results {
         println!(
@@ -363,7 +424,8 @@ fn main() -> Result<()> {
 
     if let Some(path) = args.output {
         let json = serde_json::to_string_pretty(&report)?;
-        fs::write(&path, json).with_context(|| format!("writing benchmark report to {}", path.display()))?;
+        fs::write(&path, json)
+            .with_context(|| format!("writing benchmark report to {}", path.display()))?;
         println!();
         println!("JSON report written to {}", path.display());
     }
