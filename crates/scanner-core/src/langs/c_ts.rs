@@ -55,7 +55,7 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
 pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
     let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
 
-    for (file, source) in files {
+    for (_, source) in files {
         let tree = parse_c(source)?;
         for (name, family) in collect_function_summaries(tree.root_node(), source) {
             project_summaries
@@ -67,7 +67,6 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
                 })
                 .or_insert(Some(family));
         }
-        let _ = file;
     }
 
     let project_summaries = project_summaries
