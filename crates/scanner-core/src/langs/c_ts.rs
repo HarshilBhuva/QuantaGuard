@@ -399,7 +399,7 @@ fn visit_node(
             rsa_context,
             ecdh_context,
             ecdsa_context,
-            &function_summaries.return_families,
+            function_summaries,
         );
         collect_function_pointers(node, source, &mut local_context.function_pointers);
     }
@@ -1003,6 +1003,37 @@ fn collect_parameter_operations_recursive(
         }
     }
 
+    if node.kind() == "call_expression" {
+        if let (Some(function), Some(arguments)) = (
+            node.child_by_field_name("function"),
+            node.child_by_field_name("arguments"),
+        ) {
+            let helper = compact(node_text(function, source)).to_ascii_lowercase();
+            if let Some(uses) = function_summaries.out_parameters.get(&helper) {
+                for out_use in uses {
+                    if let Some(argument) = arguments.named_child(out_use.parameter_index) {
+                        let expression =
+                            compact(node_text(argument, source)).to_ascii_lowercase();
+                        if let Some(variable) = expression.strip_prefix('&') {
+                            if !variable.is_empty()
+                                && variable
+                                    .chars()
+                                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+                            {
+                                insert_context_binding(
+                                    contexts,
+                                    variable.to_string(),
+                                    node.end_byte(),
+                                    Some(out_use.family),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if node.kind() == "init_declarator" {
         if let (Some(declarator), Some(value)) = (
             node.child_by_field_name("declarator"),
@@ -1287,7 +1318,7 @@ fn collect_evp_contexts(
     rsa_context: bool,
     ecdh_context: bool,
     ecdsa_context: bool,
-    function_summaries: &HashMap<String, HelperReturnSummary>,
+    function_summaries: &FunctionSummaries,
 ) {
     if node.kind() == "if_statement" {
         if let Some(condition) = node.child_by_field_name("condition") {
@@ -1421,7 +1452,7 @@ fn collect_evp_contexts(
                     rsa_context,
                     ecdh_context,
                     ecdsa_context,
-                    function_summaries,
+                    function_summaries: &function_summaries.return_families,
                 }
                 .family_for_value(value, node.start_byte());
                 insert_context_binding(contexts, variable, node.end_byte(), family);
@@ -1442,7 +1473,7 @@ fn collect_evp_contexts(
                         rsa_context,
                         ecdh_context,
                         ecdsa_context,
-                        function_summaries,
+                        function_summaries: &function_summaries.return_families,
                     }
                     .family_for_value(right, node.start_byte());
                     insert_context_binding(contexts, variable, node.end_byte(), family);
