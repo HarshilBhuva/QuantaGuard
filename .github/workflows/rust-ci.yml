@@ -24,8 +24,10 @@ env:
 jobs:
   build-and-test:
     name: Build, format, and test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
+    env:
+      LIBCLANG_PATH: /usr/lib/llvm-14/lib
 
     steps:
       - name: Check out source
@@ -34,7 +36,7 @@ jobs:
       - name: Install liboqs native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build libssl-dev pkg-config
+          sudo apt-get install --yes cmake ninja-build libssl-dev pkg-config libclang-14-dev
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
