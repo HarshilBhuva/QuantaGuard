@@ -9,7 +9,6 @@ pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
     Ok(findings)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::scan_file;
