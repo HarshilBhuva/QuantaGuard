@@ -129,9 +129,9 @@ impl<'a, 'ast> Visit<'ast> for EcdsaVisitor<'a> {
         let name = compact_tokens(&node.func.to_token_stream().to_string());
         if self.ecdsa_context
             && ECDSA_SIGNING_CALL_MARKERS
-            .iter()
-            .chain(ECDSA_VERIFYING_CALL_MARKERS.iter())
-            .any(|marker| name.contains(&compact_tokens(marker)))
+                .iter()
+                .chain(ECDSA_VERIFYING_CALL_MARKERS.iter())
+                .any(|marker| name.contains(&compact_tokens(marker)))
         {
             self.push(node_line(&Expr::Call(node.clone())), name, Confidence::High);
         }
