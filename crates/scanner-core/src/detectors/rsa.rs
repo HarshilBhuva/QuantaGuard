@@ -18,16 +18,22 @@ const RSA_CALL_MARKERS: &[&str] = &[
     "PrivateKey::new",
 ];
 
-const RSA_METHOD_MARKERS: &[&str] = &[
-    "encrypt",
-    "decrypt",
-    "oaep_encrypt",
-    "oaep_decrypt",
+const RSA_KEY_TRANSPORT_METHODS: &[&str] = &["encrypt", "decrypt", "oaep_encrypt", "oaep_decrypt"];
+const RSA_SIGNATURE_METHODS: &[&str] = &[
     "sign",
+    "sign_with_rng",
+    "try_sign",
+    "try_sign_with_rng",
     "verify",
+    "verify_strict",
 ];
 
-const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &["pkcs1v15::SigningKey", "pss::SigningKey"];
+const RSA_SIGNATURE_CALL_MARKERS: &[&str] = &[
+    "pkcs1v15::SigningKey",
+    "pss::SigningKey",
+    "pkcs1v15::VerifyingKey",
+    "pss::VerifyingKey",
+];
 const RSA_ALIAS_METHODS: &[&str] = &["clone", "expect", "public_key", "to_public_key", "unwrap"];
 
 pub struct RsaVisitor<'a> {
@@ -59,14 +65,14 @@ impl<'a> RsaVisitor<'a> {
         });
     }
 
-    fn push_signature(&mut self, line: usize, snippet: String) {
+    fn push_signature(&mut self, line: usize, snippet: String, confidence: Confidence) {
         self.findings.push(Finding {
             file: self.file.to_string(),
             line,
             language: Language::Rust,
             primitive: "RSA-SIGN".to_string(),
             snippet,
-            confidence: Confidence::High,
+            confidence,
             detector: "rsa".to_string(),
         });
     }
@@ -91,9 +97,15 @@ impl<'a> RsaVisitor<'a> {
             Expr::Try(try_expr) => self.is_rsa_expression(&try_expr.expr),
             Expr::Call(call) => {
                 let call_name = compact_tokens(&call.func.to_token_stream().to_string());
-                RSA_CALL_MARKERS
+                let is_signature_key = RSA_SIGNATURE_CALL_MARKERS
                     .iter()
                     .any(|marker| call_name.contains(&compact_tokens(marker)))
+                    && (call_name.contains("try_generate_from_rng")
+                        || call_name.contains("::new"));
+                is_signature_key
+                    || RSA_CALL_MARKERS
+                        .iter()
+                        .any(|marker| call_name.contains(&compact_tokens(marker)))
             }
             Expr::MethodCall(call) => {
                 RSA_ALIAS_METHODS.contains(&call.method.to_string().as_str())
@@ -141,7 +153,7 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
             .any(|marker| call_name.contains(&compact_tokens(marker)))
             && (call_name.contains("try_generate_from_rng") || call_name.contains("::new"))
         {
-            self.push_signature(line, call_name);
+            self.push_signature(line, call_name, Confidence::High);
         } else if RSA_CALL_MARKERS
             .iter()
             .any(|marker| call_name.contains(&compact_tokens(marker)))
@@ -157,9 +169,14 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
 
         // Resolve the receiver through let-bindings instead of relying on its
         // spelling. Unrelated sign/verify/encrypt calls remain unclassified.
-        if self.is_rsa_expression(&node.receiver) && RSA_METHOD_MARKERS.contains(&method.as_str()) {
+        if self.is_rsa_expression(&node.receiver) {
             let line = node_line(&Expr::MethodCall(node.clone()));
-            self.push(line, format!("{receiver}.{method}(..)"), Confidence::Medium);
+            let snippet = format!("{receiver}.{method}(..)");
+            if RSA_SIGNATURE_METHODS.contains(&method.as_str()) {
+                self.push_signature(line, snippet, Confidence::Medium);
+            } else if RSA_KEY_TRANSPORT_METHODS.contains(&method.as_str()) {
+                self.push(line, snippet, Confidence::Medium);
+            }
         }
         visit::visit_expr_method_call(self, node);
     }
