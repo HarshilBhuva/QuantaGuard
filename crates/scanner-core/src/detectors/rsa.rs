@@ -94,7 +94,7 @@ impl<'a, 'ast> Visit<'ast> for RsaVisitor<'a> {
     fn visit_block(&mut self, node: &'ast Block) {
         self.rsa_scopes.push(HashSet::new());
         visit::visit_block(self, node);
-        self.rsa_scopes.pop();
+        let _ = self.rsa_scopes.pop();
     }
 
     fn visit_local(&mut self, node: &'ast Local) {
