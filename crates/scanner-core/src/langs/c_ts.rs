@@ -271,7 +271,6 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
 
     for (file, source) in files {
         let tree = parse_c(source)?;
-        let context = CContext::from_source(file, source);
         for (name, uses) in collect_out_parameter_summaries(
             tree.root_node(),
             source,
@@ -288,7 +287,6 @@ pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<F
                 }
             }
         }
-        let _ = context;
     }
 
     let project_out_parameter_summaries = project_out_parameter_summaries
@@ -538,6 +536,201 @@ fn classify_parameter_operation(
         (ParameterOperation::Derive, Some(KeyFamily::Ec)) => Some("ECDH"),
         _ => None,
     }
+}
+
+fn collect_out_parameter_summaries(
+    root: Node<'_>,
+    source: &str,
+    return_summaries: &HashMap<String, HelperReturnSummary>,
+    file: &str,
+) -> HashMap<String, Vec<OutParameterUse>> {
+    let mut summaries = HashMap::new();
+    collect_out_parameter_summaries_recursive(
+        root,
+        source,
+        return_summaries,
+        file,
+        &mut summaries,
+    );
+    summaries
+}
+
+fn collect_out_parameter_summaries_recursive(
+    node: Node<'_>,
+    source: &str,
+    return_summaries: &HashMap<String, HelperReturnSummary>,
+    file: &str,
+    summaries: &mut HashMap<String, Option<Vec<OutParameterUse>>>,
+) {
+    if node.kind() == "function_definition" {
+        if let (Some(declarator), Some(body)) = (
+            node.child_by_field_name("declarator"),
+            node.child_by_field_name("body"),
+        ) {
+            if let Some(function_declarator) = find_node_kind(declarator, "function_declarator") {
+                if let Some(name_node) = function_declarator.child_by_field_name("declarator") {
+                    if let Some(name) = find_identifier(name_node, source) {
+                        if let Some(parameters) =
+                            find_node_kind(function_declarator, "parameter_list")
+                        {
+                            let context = CContext::from_source(file, node_text(node, source));
+                            let mut parameter_families: HashMap<usize, Option<KeyFamily>> =
+                                HashMap::new();
+                            let mut parameter_index = 0;
+                            for index in 0..parameters.named_child_count() {
+                                if let Some(parameter) = parameters.named_child(index) {
+                                    if parameter.kind() == "parameter_declaration" {
+                                        let parameter_type =
+                                            compact(node_text(parameter, source)).to_ascii_lowercase();
+                                        if parameter_type.contains("evp_pkey_ctx")
+                                            && parameter_type.contains("**")
+                                        {
+                                            if let Some(parameter_declarator) =
+                                                parameter.child_by_field_name("declarator")
+                                            {
+                                                if let Some(parameter_name) =
+                                                    find_identifier(parameter_declarator, source)
+                                                {
+                                                    collect_out_parameter_writes(
+                                                        body,
+                                                        source,
+                                                        &parameter_name,
+                                                        parameter_index,
+                                                        &context,
+                                                        return_summaries,
+                                                        false,
+                                                        &mut parameter_families,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        parameter_index += 1;
+                                    }
+                                }
+                            }
+
+                            let uses = parameter_families
+                                .into_iter()
+                                .filter_map(|(parameter_index, family)| {
+                                    family.map(|family| OutParameterUse {
+                                        parameter_index,
+                                        family,
+                                    })
+                                })
+                                .collect::<Vec<_>>();
+                            if !uses.is_empty() {
+                                match summaries.get(&name) {
+                                    Some(Some(existing)) if *existing != uses => {
+                                        summaries.insert(name, None);
+                                    }
+                                    Some(Some(_)) | Some(None) => {}
+                                    None => {
+                                        summaries.insert(name, Some(uses));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_out_parameter_summaries_recursive(
+                child,
+                source,
+                return_summaries,
+                file,
+                summaries,
+            );
+        }
+    }
+}
+
+fn collect_out_parameter_writes(
+    node: Node<'_>,
+    source: &str,
+    parameter_name: &str,
+    parameter_index: usize,
+    context: &CContext,
+    return_summaries: &HashMap<String, HelperReturnSummary>,
+    conditional: bool,
+    parameter_families: &mut HashMap<usize, Option<KeyFamily>>,
+) {
+    let conditional = conditional
+        || matches!(
+            node.kind(),
+            "if_statement"
+                | "switch_statement"
+                | "for_statement"
+                | "while_statement"
+                | "do_statement"
+                | "conditional_expression"
+        );
+
+    if node.kind() == "assignment_expression" {
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if compact(node_text(left, source)).to_ascii_lowercase()
+                == format!("*{parameter_name}")
+            {
+                let family = if conditional {
+                    None
+                } else {
+                    out_parameter_value_family(right, source, context, return_summaries)
+                };
+                match parameter_families.get(&parameter_index).copied() {
+                    Some(existing) if existing != family => {
+                        parameter_families.insert(parameter_index, None);
+                    }
+                    Some(_) => {}
+                    None => {
+                        parameter_families.insert(parameter_index, family);
+                    }
+                }
+            }
+        }
+    }
+
+    for index in 0..node.child_count() {
+        if let Some(child) = node.child(index) {
+            collect_out_parameter_writes(
+                child,
+                source,
+                parameter_name,
+                parameter_index,
+                context,
+                return_summaries,
+                conditional,
+                parameter_families,
+            );
+        }
+    }
+}
+
+fn out_parameter_value_family(
+    value: Node<'_>,
+    source: &str,
+    context: &CContext,
+    return_summaries: &HashMap<String, HelperReturnSummary>,
+) -> Option<KeyFamily> {
+    let expression = compact(node_text(value, source)).to_ascii_lowercase();
+    family_from_initializer(&expression, context.rsa, context.ecdh, context.ecdsa).or_else(|| {
+        let function = value.child_by_field_name("function")?;
+        let helper = compact(node_text(function, source)).to_ascii_lowercase();
+        match return_summaries.get(&helper).copied()? {
+            HelperReturnSummary::Family(family) => Some(family),
+            HelperReturnSummary::Parameter(index) => {
+                let arguments = value.child_by_field_name("arguments")?;
+                let argument = arguments.named_child(index)?;
+                family_from_argument(&compact(node_text(argument, source)).to_ascii_lowercase())
+            }
+        }
+    })
 }
 
 fn collect_parameter_summaries(root: Node<'_>, source: &str) -> HashMap<String, Vec<ParameterUse>> {
