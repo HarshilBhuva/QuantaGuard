@@ -2,6 +2,7 @@ use crate::finding::{Confidence, Finding, Language};
 use std::collections::HashSet;
 use tree_sitter::{Node, Parser};
 
+#[derive(Clone)]
 struct CContext {
     rsa: bool,
     ecdh: bool,
@@ -20,10 +21,15 @@ impl CContext {
             ecdh: path.contains("ecdh")
                 || normalized.contains("ecdh_compute_key")
                 || normalized.contains("evp_pkey_derive"),
-            ecdsa: path.contains("ecdsa")
-                || normalized.contains("ecdsa_sign")
+            ecdsa: normalized.contains("ecdsa_sign")
                 || normalized.contains("ecdsa_verify")
-                || normalized.contains("evp_digest_sign"),
+                || normalized.contains("ecdsa_do_sign")
+                || normalized.contains("ecdsa_do_verify")
+                || (normalized.contains("evp_pkey_ec")
+                    && (normalized.contains("evp_digestsign")
+                        || normalized.contains("evp_digestverify")
+                        || normalized.contains("evp_pkey_sign")
+                        || normalized.contains("evp_pkey_verify"))),
         }
     }
 }
@@ -61,6 +67,12 @@ fn visit_node(
     findings: &mut Vec<Finding>,
     seen: &mut HashSet<(usize, String)>,
 ) {
+    let local_context = if node.kind() == "function_definition" {
+        CContext::from_source(file, node_text(node, source))
+    } else {
+        context.clone()
+    };
+
     if node.kind() == "call_expression" {
         if let Some(function) = node.child_by_field_name("function") {
             let function_name = compact(node_text(function, source)).to_ascii_lowercase();
@@ -68,7 +80,7 @@ fn visit_node(
             let normalized_call = compact(call_text).to_ascii_lowercase();
 
             if let Some((primitive, confidence)) =
-                classify_call(&function_name, &normalized_call, context)
+                classify_call(&function_name, &normalized_call, &local_context)
             {
                 let line = node.start_position().row + 1;
                 let key = (line, primitive.to_string());
@@ -89,7 +101,7 @@ fn visit_node(
 
     for index in 0..node.child_count() {
         if let Some(child) = node.child(index) {
-            visit_node(child, file, source, context, findings, seen);
+            visit_node(child, file, source, &local_context, findings, seen);
         }
     }
 }
