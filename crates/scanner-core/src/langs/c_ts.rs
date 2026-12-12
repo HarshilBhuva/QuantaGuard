@@ -47,17 +47,61 @@ impl CContext {
 }
 
 pub fn scan_file(file: &str, source: &str) -> anyhow::Result<Vec<Finding>> {
+    scan_file_with_project_summaries(file, source, &HashMap::new())
+}
+
+/// Scan a set of C translation units with summaries from uniquely classified
+/// helper definitions. Conflicting helper names are excluded rather than guessed.
+pub(crate) fn scan_files(files: &[(String, String)]) -> anyhow::Result<Vec<Vec<Finding>>> {
+    let mut project_summaries: HashMap<String, Option<KeyFamily>> = HashMap::new();
+
+    for (file, source) in files {
+        let tree = parse_c(source)?;
+        for (name, family) in collect_function_summaries(tree.root_node(), source) {
+            project_summaries
+                .entry(name)
+                .and_modify(|existing| {
+                    if *existing != Some(family) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(family));
+        }
+        let _ = file;
+    }
+
+    let project_summaries = project_summaries
+        .into_iter()
+        .filter_map(|(name, family)| family.map(|family| (name, family)))
+        .collect::<HashMap<_, _>>();
+
+    files
+        .iter()
+        .map(|(file, source)| scan_file_with_project_summaries(file, source, &project_summaries))
+        .collect()
+}
+
+fn parse_c(source: &str) -> anyhow::Result<tree_sitter::Tree> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c::language())
         .map_err(|error| anyhow::anyhow!("failed to load C grammar: {error}"))?;
 
-    let tree = parser
+    parser
         .parse(source, None)
-        .ok_or_else(|| anyhow::anyhow!("tree-sitter did not return a C syntax tree"))?;
+        .ok_or_else(|| anyhow::anyhow!("tree-sitter did not return a C syntax tree"))
+}
 
+fn scan_file_with_project_summaries(
+    file: &str,
+    source: &str,
+    project_summaries: &HashMap<String, KeyFamily>,
+) -> anyhow::Result<Vec<Finding>> {
+    let tree = parse_c(source)?;
     let context = CContext::from_source(file, source);
-    let function_summaries = collect_function_summaries(tree.root_node(), source);
+    let mut function_summaries = project_summaries.clone();
+    // Translation-unit-local definitions take precedence over project summaries.
+    function_summaries.extend(collect_function_summaries(tree.root_node(), source));
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
     visit_node(
@@ -553,6 +597,65 @@ void perform_operation(void) {
         assert!(findings
             .iter()
             .all(|finding| !finding.snippet.contains("make_rsa_context")));
+    }
+
+    #[test]
+    fn resolves_evp_context_family_from_helper_in_another_file() {
+        let helper = r#"
+EVP_PKEY_CTX *make_rsa_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+"#;
+        let caller = r#"
+void perform_operation(void) {
+    EVP_PKEY_CTX *ctx = make_rsa_context();
+    EVP_PKEY_encrypt_init(ctx);
+    EVP_PKEY_encrypt(ctx, output, &output_len, input, input_len);
+}
+"#;
+        let files = vec![
+            ("crypto_helpers.c".to_string(), helper.to_string()),
+            ("consumer.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert_eq!(
+            findings[1]
+                .iter()
+                .filter(|finding| finding.primitive == "RSA")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn rejects_conflicting_cross_file_helper_summaries() {
+        let rsa_helper = r#"
+EVP_PKEY_CTX *make_context(void) {
+    return EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+}
+"#;
+        let ec_helper = r#"
+EVP_PKEY_CTX *make_context(void) {
+    return EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+}
+"#;
+        let caller = r#"
+void perform_operation(void) {
+    EVP_PKEY_CTX *ctx = make_context();
+    EVP_PKEY_encrypt_init(ctx);
+}
+"#;
+        let files = vec![
+            ("rsa_helpers.c".to_string(), rsa_helper.to_string()),
+            ("ec_helpers.c".to_string(), ec_helper.to_string()),
+            ("consumer.c".to_string(), caller.to_string()),
+        ];
+
+        let findings = super::scan_files(&files).unwrap();
+        assert!(!findings[2]
+            .iter()
+            .any(|finding| finding.primitive == "RSA"));
     }
 
     #[test]
