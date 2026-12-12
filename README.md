@@ -103,7 +103,7 @@ The Phase 7 workflow scans the `demos/` and `test/` trees from this pinned upstr
 |---|---|
 | openssl/openssl | `170c90a991587f28dbe518709c9bd57876647099` |
 
-The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-signature, 23 ECDH, and 13 ECDSA findings. The scanner tracks local `EVP_PKEY_CTX` variables and simple aliases, distinguishes EC from finite-field DH, and no longer reports context construction alone as a cryptographic operation. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. The scan includes upstream tests and demos; findings still require human review.
+The pinned data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-signature, 23 ECDH, and 13 ECDSA findings. The scanner tracks local `EVP_PKEY_CTX` variables, same-/cross-file helper returns, and direct helper-parameter flows through simple wrapper calls. It distinguishes EC from finite-field DH, marks conflicting helper call-site families ambiguous, and no longer reports context construction alone as a cryptographic operation. The pinned OpenSSL snapshot did not add new helper-parameter findings; those flows are covered by focused regression tests. The workflow retains `findings.json`, `migration-report.md`, and `migration-advisory.patch` as a 30-day artifact. Findings still require human review.
 
 ## Roadmap
 
@@ -118,4 +118,6 @@ The data-flow run produced **74 findings**: 30 RSA key/key-transport, 8 RSA-sign
 9. **Complete:** import-aware, function-scoped Python context with regression tests for unrelated signing and exchange methods.
 10. **Complete:** intra-procedural OpenSSL EVP key-family tracking through local `EVP_PKEY_CTX` variables and simple aliases, with finite-field DH exclusion.
 11. **Complete:** per-primitive protocol considerations and compatibility gates for KEM, signature, and hybrid key-agreement migrations.
-12. **Next:** interprocedural alias/type-flow analysis across helper functions and files.
+12. **Complete:** same-file and cross-file EVP helper-return summaries, including transitive wrapper chains, with conflicting helper names excluded.
+13. **Complete:** direct helper-parameter propagation through wrapper calls, with conflicting key-family call sites marked ambiguous.
+14. **Next:** pointer/struct alias analysis, indirect calls, and control-flow-aware interprocedural data-flow.
