@@ -529,7 +529,7 @@ fn collect_parameter_operations_recursive(
 
         for index in 0..node.child_count() {
             if let Some(child) = node.child(index) {
-                if body.is_none_or(|body| body.id() != child.id()) {
+                if body.map_or(true, |body| body.id() != child.id()) {
                     let mut condition_aliases = base_aliases.clone();
                     let mut condition_contexts = base_context_variables.clone();
                     collect_parameter_operations_recursive(
@@ -1286,6 +1286,54 @@ void caller(void) {
         assert!(findings
             .iter()
             .any(|finding| finding.snippet.contains("encrypt_with_context")));
+    }
+
+    #[test]
+    fn joins_parameter_aliases_across_if_branches_conservatively() {
+        let source = r#"
+void encrypt_when_both_branches_alias(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias;
+    if (flag) {
+        alias = ctx;
+    } else {
+        alias = ctx;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_when_one_branch_aliases(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias;
+    if (flag) {
+        alias = ctx;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void encrypt_after_loop_reassignment(EVP_PKEY_CTX *ctx, int flag) {
+    EVP_PKEY_CTX *alias = ctx;
+    while (flag) {
+        alias = NULL;
+    }
+    EVP_PKEY_encrypt_init(alias);
+}
+
+void caller(void) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    encrypt_when_both_branches_alias(ctx, 1);
+    encrypt_when_one_branch_aliases(ctx, 1);
+    encrypt_after_loop_reassignment(ctx, 1);
+}
+"#;
+
+        let findings = scan_file("branch_aliases.c", source).unwrap();
+        let rsa_findings = findings
+            .iter()
+            .filter(|finding| finding.primitive == "RSA")
+            .collect::<Vec<_>>();
+        assert_eq!(rsa_findings.len(), 1);
+        assert!(rsa_findings[0]
+            .snippet
+            .contains("encrypt_when_both_branches_alias"));
     }
 
     #[test]
