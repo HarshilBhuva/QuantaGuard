@@ -40,7 +40,7 @@ The mapping catalog lives in `mappings/primitive_map.yaml`. Reports include per-
 
 ## Build and scan
 
-Requires a stable Rust toolchain.
+Requires **Rust 1.85 or newer** (both `rustc` and `cargo`) and Python 3.11 or newer for the migration-reporting tools. Rust 1.85 is the minimum because the locked dependency graph includes crates using the Rust 2024 edition, which became stable in Rust 1.85. The Rust CI workflow installs the current stable toolchain; older system-pinned toolchains may fail before project compilation.
 
 ~~~sh
 cargo build --workspace --locked
