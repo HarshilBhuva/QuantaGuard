@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="100%" role="img" aria-label="QuantaGuard Architecture: Discovery, Assessment, Migration Guidance, and Verification">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+
+    <linearGradient id="card1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#172554" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="card2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="card3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#064e3b" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="card4" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3b0764" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <filter id="glowBlue" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <style>
+      .title { font: 700 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f8fafc; letter-spacing: 0.4px; }
+      .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #94a3b8; }
+      .stage-num { font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.8px; }
+      .stage-title { font: 700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f1f5f9; }
+      .stage-sub { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #cbd5e1; }
+      .item { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #94a3b8; }
+      .pill-text { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #e2e8f0; }
+      .flow-line {
+        fill: none;
+        stroke-width: 2;
+        stroke-dasharray: 6 6;
+        animation: dashFlow 1.8s linear infinite;
+      }
+      @keyframes dashFlow {
+        to { stroke-dashoffset: -24; }
+      }
+      .pulse {
+        animation: nodePulse 3s ease-in-out infinite;
+      }
+      @keyframes nodePulse {
+        0%, 100% { opacity: 0.55; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="960" height="360" rx="14" fill="url(#bgGrad)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Subtle grid dots -->
+  <g fill="#1e293b" opacity="0.6">
+    <circle cx="40" cy="40" r="1"/><circle cx="120" cy="40" r="1"/><circle cx="200" cy="40" r="1"/><circle cx="280" cy="40" r="1"/>
+    <circle cx="360" cy="40" r="1"/><circle cx="440" cy="40" r="1"/><circle cx="520" cy="40" r="1"/><circle cx="600" cy="40" r="1"/>
+    <circle cx="680" cy="40" r="1"/><circle cx="760" cy="40" r="1"/><circle cx="840" cy="40" r="1"/><circle cx="920" cy="40" r="1"/>
+  </g>
+
+  <!-- Header -->
+  <text x="32" y="38" class="title">QuantaGuard Pipeline Architecture</text>
+  <text x="32" y="56" class="subtitle">Static classical-crypto discovery → PQC primitive mapping → Reviewable migration artifacts → Microbenchmarking</text>
+
+  <!-- Connectors -->
+  <path id="conn1" d="M 228 175 L 266 175" class="flow-line" stroke="#38bdf8"/>
+  <path id="conn2" d="M 466 175 L 504 175" class="flow-line" stroke="#818cf8"/>
+  <path id="conn3" d="M 704 175 L 742 175" class="flow-line" stroke="#34d399"/>
+
+  <!-- Animated Data Packets -->
+  <circle r="4" fill="#38bdf8" filter="url(#glowBlue)">
+    <animateMotion dur="1.6s" repeatCount="indefinite" path="M 228 175 L 266 175"/>
+  </circle>
+  <circle r="4" fill="#818cf8" filter="url(#glowBlue)">
+    <animateMotion dur="1.6s" begin="0.4s" repeatCount="indefinite" path="M 466 175 L 504 175"/>
+  </circle>
+  <circle r="4" fill="#34d399" filter="url(#glowBlue)">
+    <animateMotion dur="1.6s" begin="0.8s" repeatCount="indefinite" path="M 704 175 L 742 175"/>
+  </circle>
+
+  <!-- Stage 1: Discovery -->
+  <g transform="translate(28, 84)">
+    <rect width="200" height="196" rx="10" fill="url(#card1)" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="182" cy="18" r="4" fill="#38bdf8" class="pulse"/>
+    <text x="16" y="24" class="stage-num" fill="#38bdf8">01 · DISCOVERY</text>
+    <text x="16" y="46" class="stage-title">Rust Scanner</text>
+    <text x="16" y="64" class="stage-sub">scanner-core / cli</text>
+
+    <line x1="16" y1="76" x2="184" y2="76" stroke="#1e293b" stroke-width="1"/>
+    <text x="16" y="96" class="item">• Rust (RSA, ECDH, ECDSA)</text>
+    <text x="16" y="114" class="item">• Python (Tree-sitter AST)</text>
+    <text x="16" y="132" class="item">• C / OpenSSL (EVP flow)</text>
+
+    <rect x="16" y="152" width="168" height="28" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.4"/>
+    <text x="100" y="170" text-anchor="middle" class="pill-text">findings.json</text>
+  </g>
+
+  <!-- Stage 2: Assessment -->
+  <g transform="translate(266, 84)">
+    <rect width="200" height="196" rx="10" fill="url(#card2)" stroke="#818cf8" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="182" cy="18" r="4" fill="#818cf8" class="pulse"/>
+    <text x="16" y="24" class="stage-num" fill="#818cf8">02 · ASSESSMENT</text>
+    <text x="16" y="46" class="stage-title">PQC Mapper</text>
+    <text x="16" y="64" class="stage-sub">quantaguard.mapper</text>
+
+    <line x1="16" y1="76" x2="184" y2="76" stroke="#1e293b" stroke-width="1"/>
+    <text x="16" y="96" class="item">• RSA → ML-KEM-768</text>
+    <text x="16" y="114" class="item">• RSA-SIGN / ECDSA → ML-DSA</text>
+    <text x="16" y="132" class="item">• ECDH → X25519 + ML-KEM</text>
+
+    <rect x="16" y="152" width="168" height="28" rx="6" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.4"/>
+    <text x="100" y="170" text-anchor="middle" class="pill-text">primitive_map.yaml</text>
+  </g>
+
+  <!-- Stage 3: Migration Guidance -->
+  <g transform="translate(504, 84)">
+    <rect width="200" height="196" rx="10" fill="url(#card3)" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="182" cy="18" r="4" fill="#34d399" class="pulse"/>
+    <text x="16" y="24" class="stage-num" fill="#34d399">03 · GUIDANCE</text>
+    <text x="16" y="46" class="stage-title">Report &amp; Patch</text>
+    <text x="16" y="64" class="stage-sub">quantaguard report/patch</text>
+
+    <line x1="16" y1="76" x2="184" y2="76" stroke="#1e293b" stroke-width="1"/>
+    <text x="16" y="96" class="item">• Per-finding Markdown</text>
+    <text x="16" y="114" class="item">• Protocol &amp; compat checks</text>
+    <text x="16" y="132" class="item">• Advisory unified diffs</text>
+
+    <rect x="16" y="152" width="168" height="28" rx="6" fill="#0f172a" stroke="#34d399" stroke-opacity="0.4"/>
+    <text x="100" y="170" text-anchor="middle" class="pill-text">report.md / .patch</text>
+  </g>
+
+  <!-- Stage 4: Verification & Benchmarks -->
+  <g transform="translate(742, 84)">
+    <rect width="190" height="196" rx="10" fill="url(#card4)" stroke="#c084fc" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="172" cy="18" r="4" fill="#c084fc" class="pulse"/>
+    <text x="16" y="24" class="stage-num" fill="#c084fc">04 · BENCHMARK</text>
+    <text x="16" y="46" class="stage-title">PQC Bench</text>
+    <text x="16" y="64" class="stage-sub">crates/pqc-bench</text>
+
+    <line x1="16" y1="76" x2="174" y2="76" stroke="#1e293b" stroke-width="1"/>
+    <text x="16" y="96" class="item">• RSA-2048 vs ML-KEM-768</text>
+    <text x="16" y="114" class="item">• P-256 vs ML-DSA-65</text>
+    <text x="16" y="132" class="item">• Latency &amp; payload sizes</text>
+
+    <rect x="16" y="152" width="158" height="28" rx="6" fill="#0f172a" stroke="#c084fc" stroke-opacity="0.4"/>
+    <text x="95" y="170" text-anchor="middle" class="pill-text">pqc-bench metrics</text>
+  </g>
+
+  <!-- Footer note -->
+  <rect x="28" y="302" width="904" height="36" rx="8" fill="#0f172a" stroke="#1e293b"/>
+  <text x="480" y="324" text-anchor="middle" class="subtitle">
+    Advisory-first workflow: generated patches annotate source locations for human review without silently rewriting live cryptography.
+  </text>
+</svg>
